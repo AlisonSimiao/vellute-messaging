@@ -1,0 +1,190 @@
+# Progresso e decisões — vellute-messaging
+
+**Última atualização:** 2026-12-06
+**Versão:** 0.9 (API da Fase 2 em andamento)
+**Fase atual:** Fase 2 — autenticação, organização e tenants
+**Ambiente de produção:** inexistente
+
+## 1. Status por área
+
+| Área | Status | Observação |
+| --- | --- | --- |
+| Escopo do MVP | 🟡 proposto | aguarda validação |
+| Arquitetura | 🟡 proposta | ADRs abertos |
+| Modelo de domínio | 🟡 proposto | Organization/Tenant, schema Prisma de referência |
+| Contrato HTTP | 🟡 parcial | OpenAPI cobre o MVP-alvo; parte das operações ainda não foi implementada |
+| Segurança | 🟡 parcial | HMAC-SHA256, criptografia AES-256-GCM e escopo organizacional implementados |
+| Cobrança pré-paga | ⚪ pós-MVP | modelo definido (ADR-0016); implementação fora do MVP |
+| Infraestrutura | 🟡 parcial | Neon de desenvolvimento em `aws-us-east-1`; projeto Vercel ligado ao GitHub para `iad1`; produção ainda não configurada |
+| Roadmap | 🟡 proposto | 10 semanas, 1–2 devs |
+| Implementação | 🟡 Fase 2 | HMAC, provisionamento de organização/credenciais, isolamento e idempotência; sem integração WhatsApp |
+| Recursos Vercel/Neon | 🟡 parcial | Banco de desenvolvimento próprio em `aws-us-east-1` e database separado `vellute_messaging_dev` no projeto Vellute em `aws-sa-east-1`; Vercel Hobby sem variáveis nem deployment |
+
+## 2. Documentos
+
+| Documento | Status |
+| --- | --- |
+| [README](../README.md) | ✅ |
+| [Escopo do MVP](../product/mvp-scope.md) | ✅ |
+| [Visão de arquitetura](../architecture/overview.md) | ✅ |
+| [Modelo de domínio](../architecture/domain-model.md) | ✅ |
+| [Segurança](../architecture/security.md) | ✅ |
+| [Infraestrutura](../architecture/infrastructure.md) | ✅ |
+| [OpenAPI](../api/openapi.yaml) | 🟡 contrato-alvo; só parte das rotas implementada |
+| [Exemplos](../api/examples.md) | ✅ |
+| [Roadmap](roadmap.md) | ✅ |
+| [ADRs](../adr/README.md) | ✅ 16 propostos |
+
+## 3. Decisões registradas
+
+> D17 (Meta `DIRECT`), o modelo pré-pago (D14) e a retenção (D11) foram aprovados. A
+> implementação do pré-pago fica **fora do MVP**; a unidade de consumo **não está definida** como
+> 1 crédito por mensagem e preço, estorno e expiração seguem em aberto.
+
+| # | Decisão | Proposta | Impacto se mudar | ADR |
+| --- | --- | --- | --- | --- |
+| D1 | Provedor | **Meta Cloud API** atrás de porta | troca de adapter e contrato de provider | [0005](../adr/0005-whatsapp-provider-port.md) |
+| D2 | Autenticação | **HMAC-SHA256 por organização** + credencial de plataforma | muda cliente e middleware | [0007](../adr/0007-service-auth.md) |
+| D3 | Tenancy | **Organization → Tenant** com IDs UUID | muda chaves, API e relatórios | [0006](../adr/0006-tenant-isolation.md) |
+| D4 | Processamento | **Vercel Queues** (beta) atrás de porta | troca de adapter e custo | [0003](../adr/0003-vercel-queues.md) |
+| D5 | Agendamento | **banco + cron por minuto** | precisão e custo | [0004](../adr/0004-db-scheduling.md) |
+| D6 | Infraestrutura | **Vercel `iad1` + Neon `aws-us-east-1`** | latência, LGPD, disponibilidade de filas | [0012](../adr/0012-regiao-e-residencia.md) |
+| D7 | Cobrança | **independente do consumidor**; modelo pré-pago em D14 | modelo comercial e preço | [0009](../adr/0009-tech-provider.md) |
+| D8 | Opt-out | **Messaging é dono do STOP**; consumidor dono da preferência | contrato e UI | [0006](../adr/0006-tenant-isolation.md) |
+| D9 | Conteúdo | **somente template `UTILITY`** | escopo | [0011](../adr/0011-template-lifecycle.md) |
+| D10 | Segurança | **isolamento por aplicação**; RLS na fase 2 | esforço de segurança | [0006](../adr/0006-tenant-isolation.md) |
+| D11 | Retenção | **aprovada**: 12 meses mensagem / 30 dias webhook / 60 meses ledger (pós-MVP) | jurídico e custo | [0006](../adr/0006-tenant-isolation.md) |
+| D12 | Entrega de eventos | **webhooks assinados no MVP** + pull como fallback | integração e operação | [0014](../adr/0014-entrega-de-eventos.md) |
+| D13 | Independência | **produto agnóstico ao consumidor** | domínio, API e roadmap | [0013](../adr/0013-independencia-do-produto.md) |
+| D14 | Cobrança | **pré-paga por tenant** (modelo); implementação **fora do MVP** | preço, carteira, ledger e envio | [0016](../adr/0016-cobranca-pre-paga.md) |
+| D15 | Conexões | **uma conexão ativa por tenant** no MVP | UI e API | [0006](../adr/0006-tenant-isolation.md) |
+| D16 | Conteúdo inbound | **não persistir** texto/mídia; só classificação e opt-out | LGPD, retenção e inbox futuro | [0015](../adr/0015-sem-conteudo-inbound.md) |
+| D17 | Modelo Meta | **Tech Provider (`DIRECT`)**; `PLATFORM` só como extensão futura | risco financeiro, onboarding e preço | [0009](../adr/0009-tech-provider.md) |
+
+## 4. Decisões tomadas e perguntas abertas
+
+### 4.1 Resolvidas nesta rodada
+
+| Tema | Resposta |
+| --- | --- |
+| Modelo Meta | **Tech Provider (`DIRECT`)**; o titular da WABA paga a Meta e o crédito cobre só a taxa da plataforma — [ADR-0009](../adr/0009-tech-provider.md) |
+| Cobrança | modelo **pré-pago por tenant** definido — [ADR-0016](../adr/0016-cobranca-pre-paga.md) |
+| Escopo do pré-pago | **fora do MVP**; carteira, ledger, bloqueio por saldo e `402` não são implementados agora |
+| 1 crédito por mensagem | **não aprovado** no MVP; o pós-MVP pode adotar outra unidade de cobrança |
+| Preço, estorno e expiração | **a decidir**; não entram no MVP |
+| Retenção | **aprovada**: 12 meses de mensagem, 30 dias de webhook e 60 meses de ledger (ledger pós-MVP) |
+| Região | **aprovada para o piloto**: Vercel `iad1` + Neon `aws-us-east-1`, com salvaguardas LGPD/contratuais |
+| SLA do piloto | **disponibilidade aprovada em 99,9% mensal**; suporte e canais de plantão seguem em definição |
+| Mapeamento do Vellute | **uma organização com um tenant por clínica**; o mapeamento fica no adaptador do Vellute |
+| Conexões | **iniciar com 1 conexão ativa por tenant**; o modelo suporta N |
+| Conteúdo inbound | **não persistir** texto/mídia; apenas classificação, opt-out e metadados — [ADR-0015](../adr/0015-sem-conteudo-inbound.md) |
+
+### 4.2 Abertas
+
+1. **Preço e unidade (pós-MVP):** 1 crédito por mensagem, tabela por categoria/país ou outra unidade? Ainda não decidido.
+2. **Opt-in:** qual evidência o consumidor deve fornecer e quanto o Messaging guarda?
+3. **Volume:** qual a projeção de mensagens/mês no primeiro ano? Afeta plano Neon/Vercel.
+4. **SLA:** quais horários, tempos de resposta e canais de suporte no piloto?
+5. **App Review:** quem submete e mantém a gravação de tela por permissão?
+6. **Webhook do consumidor:** quem opera o endpoint no piloto e como o segredo é guardado?
+7. **Créditos (pós-MVP):** política de estorno, expiração e alerta de saldo baixo.
+
+## 5. Fatos verificados na investigação (2026-12-06)
+
+> Verificados em documentação pública. Reconfirmar na implementação; produtos mudam.
+
+### Meta / WhatsApp
+
+- Embedded Signup v2 e v3 foram descontinuados em 2026-10-15; sessões agora rodam v4.
+- v4 usa fluxo *phone number first*, exige Facebook Login for Business (`config_id`), domínios
+  HTTPS permitidos e retorna `code` com TTL de 5 minutos.
+- Onboarding Tech Provider: trocar code em `GET /oauth/access_token`, assinar app com
+  `POST /{WABA_ID}/subscribed_apps`, registrar número com `POST /{PHONE_NUMBER_ID}/register`
+  (PIN de 6 dígitos); o titular cadastra o meio de pagamento.
+- Tech Provider usa Business Integration System User access token; o token por WABA é obtido
+  na troca do code e deve ser armazenado cifrado por conexão.
+- Limite padrão de 10 novas contas WhatsApp por 7 dias; até 200 após Business Verification +
+  App Review + Access Verification; acima disso exige Meta Business Partner.
+- `whatsapp_business_management` e `whatsapp_business_messaging` exigem advanced access
+  (App Review com descrição e gravação de tela separadas).
+- Webhooks: payload até 3 MB, reenvio por até 7 dias, duplicatas esperadas, assinatura
+  `X-Hub-Signature-256`, verificação GET por `hub.challenge`, mTLS opcional.
+- Cobrança por mensagem desde 2025-07-01; apenas entregues são cobradas; janela de atendimento
+  de 24h; 1.000 mensagens de serviço grátis/mês/número a partir de 2026-10-01.
+- A Meta cobra apenas entregues; o modelo pré-pago do Messaging fica para pós-MVP.
+- Mensagens iniciadas pelo negócio exigem template aprovado e opt-in documentado.
+- Limites de mensagens são por portfólio (250 inicial; 2k/10k/100k/ilimitado por scaling).
+- A conta WABA está evoluindo para WhatsApp account (WAAC) + Messaging account; `waba_id`
+  continua válido e passa a denotar o Messaging account (beta).
+
+### Vercel
+
+- A equipe atual está no plano Hobby, limitado a uso pessoal ou não comercial pelos
+  [Termos da Vercel](https://vercel.com/legal/terms#hobby-plan); não é adequado para produção
+  comercial. A equipe precisa migrar para um plano pago antes de publicar o serviço.
+- O projeto `vellute-messaging` não tem domínio nem variáveis de ambiente configuradas; a proteção
+  Vercel Auth cobre todos os deployments, exceto domínios customizados.
+- Vercel Queues existe (beta): tópicos, consumer groups, `@vercel/queue`, `handleCallback`,
+  `send`, entrega at-least-once, retries, idempotency keys, delay.
+- Retenção de fila: 60 s a 7 dias (padrão 24 h); delay máximo de 7 dias limitado ao TTL;
+  mensagens são region-bound; regiões suportadas incluem `iad1`, `fra1`, `sfo1`.
+- Cron Jobs são legados e migram para Schedules; Schedules suportam timezone, alvos privados e
+  filas, e podem ser criados em runtime.
+- Cron por minuto exige plano Pro ou superior.
+- Functions suportam `maxDuration` (até 1800 s em beta para Route Handlers) e Fluid Compute.
+- Neon pode ser provisionado pelo Vercel Marketplace (`vercel install neon` etc.).
+
+### Neon
+
+- Postgres serverless com branching, autoscaling, scale-to-zero, pooler e PITR conforme plano.
+- Região é fixada na criação do projeto e não pode ser alterada.
+- Prisma funciona com `DATABASE_URL` pooled + `DIRECT_URL` para migrações.
+- Projeto de desenvolvimento `vellute-messaging` criado em `aws-us-east-1`, PostgreSQL 17,
+  branch `main`, banco `vellute_messaging`; as migrações inicial e de idempotência foram aplicadas.
+- O role de aplicação tem read/write apenas no schema `public`. Nenhuma URL/senha foi registrada
+  no repositório ou nesta documentação.
+- A pedido do usuário, foi criado também o database `vellute_messaging_dev` no branch `production`
+  do projeto Neon existente `Vellute` (`aws-sa-east-1`). As mesmas migrações estão aplicadas e o
+  role `vellute_messaging_app` tem read/write apenas no schema `public`. Esse database é separado
+  dos bancos existentes, mas compartilha projeto, compute e região; fica reservado a preview de
+  desenvolvimento, não ao lançamento comercial.
+
+## 6. Lacunas conhecidas
+
+| Lacuna | Impacto | Como resolver |
+| --- | --- | --- |
+| Neon de produção inexistente | não há banco isolado de produção | provisionar projeto/branch de produção antes de lançar |
+| Preço do pré-pago (pós-MVP) | falta tabela por categoria/país e política de estorno | decisão futura |
+| App Review não iniciado | onboarding real bloqueado | fase 0 |
+| Sem número/WABA de teste | fase 3 não demonstrável | provisionar sandbox |
+| SLA operacional incompleto | horários e canais de suporte ainda indefinidos | produto/operação |
+| Vercel Queues em beta | risco de mudança | porta `QueuePort` |
+| Sem endpoint de webhook do consumidor | D12 não demonstrável | definir no piloto |
+| Vercel Hobby | uso comercial não permitido pelos termos do plano | migrar a equipe para plano pago antes de produção |
+| Vercel sem domínio/secrets/deployment | API não está publicamente disponível | usuário configura secrets no painel e define domínio após migrar o plano |
+| Chave-mestra sem keyring | rotação de chaves antigas não suportada | implementar keyring antes de operar com segredos persistidos |
+| Integração Meta ausente | não envia nem recebe mensagens WhatsApp | concluir App Review e fases de conexão/mensagens |
+
+## 7. Próximas ações (ordem)
+
+1. Revisar a implementação de auth/idempotência e adicionar testes de integração contra o Neon.
+2. Atualizar OpenAPI conforme as rotas implementadas e manter as demais operações marcadas como alvo.
+3. Provisionar Neon e secrets isolados para produção; nunca usar o banco de desenvolvimento como produção.
+4. Configurar plano/domínio/proteção da Vercel adequados ao acesso público e validar deployment.
+5. Implementar rotação de chaves e observabilidade antes de armazenar credenciais reais.
+6. Iniciar integração Meta somente após Business Verification, App Review e número de teste.
+7. Definir endpoint e segredo de webhook do consumidor para o piloto.
+
+## 8. Changelog
+
+| Data | Mudança |
+| --- | --- |
+| 2026-12-06 | Criação da documentação inicial: escopo, arquitetura, domínio, segurança, infraestrutura, OpenAPI, roadmap e 12 ADRs. Nenhum recurso provisionado. |
+| 2026-12-06 | Revisão 0.2: produto independente e agnóstico ao consumidor; `Organization → Tenant`; credenciais por organização; entrega de eventos ao consumidor; ADRs 0013 e 0014; OpenAPI 0.2.0. Nenhum recurso provisionado. |
+| 2026-12-06 | Revisão 0.3: cobrança pré-paga por tenant (ADR-0016); uma conexão ativa por tenant; não persistir conteúdo inbound (ADR-0015); decisões D14–D16; OpenAPI 0.3.0. Nenhum recurso provisionado. |
+| 2026-12-06 | Revisão 0.4: modelo Meta aprovado como Tech Provider `DIRECT` (ADR-0009); crédito cobre apenas a taxa da plataforma; decisão D17. Nenhum recurso provisionado. |
+| 2026-12-06 | Revisão 0.5: pré-pago mantido como modelo, mas **fora do MVP**; carteira/ledger/`402` removidos do contrato e do roadmap; retenção aprovada; OpenAPI 0.5.0. Nenhum recurso provisionado. |
+| 2026-12-06 | Revisão 0.6: pré-pago confirmado fora do MVP; 1 crédito por mensagem não aprovado; preço, estorno e expiração adiados; retenção 12/30/60 meses aprovada; região `iad1`/`aws-us-east-1` aprovada para o piloto; disponibilidade 99,9% mantida. |
+| 2026-12-06 | Revisão 0.7: iniciada a Fase 1; provisionado o projeto Neon `vellute-messaging` de desenvolvimento em `aws-us-east-1`, branch `main`, PostgreSQL 17 e compute 0,25–0,5 CU; aplicadas e verificadas tabelas de organização, tenant, credenciais e histórico Prisma; criado usuário de aplicação com acesso read/write ao schema `public`. Credenciais não foram gravadas no repositório. |
+| 2026-12-06 | Revisão 0.8: criado projeto Vercel `vellute-messaging` na equipe Hobby, ligado ao repositório GitHub e configurado para funções em `iad1`; deployment não iniciado porque o repositório ainda não tem branch padrão/commit. Proteção padrão da equipe mantida. |
+| 2026-12-06 | Revisão 0.9: implementada a base da API da Fase 2 (HMAC, organizações, credenciais, tenants e idempotência); aplicadas as migrações inicial e de idempotência no Neon de desenvolvimento. Testes, lint, typecheck e build passaram. Nenhuma variável de produção, domínio, push ou deployment foi configurado. |

@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# vellute-messaging
 
-## Getting Started
+Plataforma independente de mensagens transacionais via **WhatsApp Business Platform
+(Meta Cloud API)**. O Vellute é o primeiro consumidor, não a fonte do modelo.
 
-First, run the development server:
+> **Status: fase 2 em andamento.** API de administração, autenticação HMAC, isolamento de tenants
+> e idempotência estão implementados. Migrações aplicadas em bancos de desenvolvimento isolados
+> (`aws-us-east-1` e, a pedido do usuário, `aws-sa-east-1`). Vercel está no plano Hobby, sem
+> variáveis nem deployment; produção comercial não está liberada.
+
+## Stack
+
+| Camada | Escolha |
+| --- | --- |
+| Runtime / API | Next.js 16 App Router, TypeScript |
+| Banco | PostgreSQL Neon, Prisma 7 + `@prisma/adapter-pg` |
+| Deploy | Vercel Functions, Cron/Schedules e Queues |
+| Canal | Meta WhatsApp Cloud API + Embedded Signup v4 |
+| Validação | Zod 4 |
+| Testes | Vitest |
+| Observabilidade | Pino + logs estruturados |
+
+## Desenvolvimento
 
 ```bash
+npm install
+cp .env.example .env
+# Configure DATABASE_URL e DIRECT_URL com as credenciais do projeto Neon de desenvolvimento.
+npm run prisma:generate
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+O health check da fundação está em `GET /v1/health`.
+As rotas implementadas atualmente estão em `/v1/organization`, `/v1/tenants` e
+`/v1/admin/organizations`; o restante do OpenAPI descreve o contrato-alvo e ainda não está
+implementado.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run lint
+npm run typecheck
+npm run test
+npm run build
+npm run prisma:generate
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Estrutura
 
-## Learn More
+```text
+src/
+  app/                          # Route Handlers Next.js
+  core/
+    domain/                     # Entidades e invariantes
+    application/                # Casos de uso e portas
+    infrastructure/             # Prisma, provedores, fila e logging
+prisma/
+  schema.prisma
+docs/
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Documentação
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [Escopo do MVP](docs/product/mvp-scope.md)
+- [Visão de arquitetura](docs/architecture/overview.md)
+- [Modelo de domínio](docs/architecture/domain-model.md)
+- [Contrato HTTP (OpenAPI)](docs/api/openapi.yaml)
+- [Roadmap](docs/implementation/roadmap.md)
+- [Decisões e progresso](docs/implementation/progress.md)
+- [ADRs](docs/adr/README.md)

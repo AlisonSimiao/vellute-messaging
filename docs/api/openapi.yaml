@@ -1,0 +1,2322 @@
+openapi: 3.1.0
+info:
+  title: Messaging API
+  version: 0.6.0
+  summary: Plataforma de mensagens transacionais via WhatsApp
+  description: |
+    API serviço-a-serviço de uma plataforma independente de mensagens transacionais.
+    O Vellute é o primeiro consumidor, mas o contrato não depende de conceitos internos dele.
+
+    ## Autenticação
+    Todas as rotas `/v1/*` exigem assinatura HMAC-SHA256.
+
+    Credencial de organização:
+
+    - `X-Messaging-Key-Id`: identificador da chave ativa.
+    - `X-Messaging-Timestamp`: epoch em segundos.
+    - `X-Messaging-Nonce`: UUID por requisição.
+    - `X-Messaging-Signature`: `v1=<hex>`, calculado sobre
+      `METHOD\nPATH_WITH_QUERY\nTIMESTAMP\nNONCE\nIDEMPOTENCY_KEY_OR_DASH\nSHA256(RAW_BODY)`.
+
+    Rotas `/v1/admin/*` usam `X-Platform-Key-Id`, `X-Platform-Timestamp`,
+    `X-Platform-Nonce` e `X-Platform-Signature`, com a credencial de plataforma.
+
+    Timestamp fora de ±300 s é rejeitado. Operações de escrita que declaram o parâmetro
+    `Idempotency-Key` exigem a chave e repetem a resposta original por 24 horas.
+
+    ## Estado da implementação
+    O contrato descreve o MVP-alvo. Nesta versão estão implementados o health check, consulta da
+    organização autenticada, provisionamento de organizações e credenciais, e criação/listagem/
+    atualização de tenants. As demais operações ainda não estão disponíveis.
+
+    ## Organização e tenant
+    A credencial identifica a **organização**. O consumidor não envia `organizationId` no corpo.
+    `tenantId` é um UUID gerado pelo Messaging; `externalId` é opaco, definido pelo consumidor e
+    usado apenas para correlação e idempotência de provisionamento.
+
+    ## Conteúdo inbound
+    O conteúdo de mensagens recebidas não é persistido; apenas a classificação (opt-out/opt-in)
+    e metadados.
+
+    ## Eventos
+    A organização pode registrar endpoints e receber eventos assinados com
+    `HMAC-SHA256(secret, timestamp + "." + raw_body)` no header `X-Messaging-Signature`.
+
+    ## Erros
+    Erros usam `application/problem+json` (RFC 9457) com `code` estável.
+    Recursos de outra organização ou tenant retornam `404`, nunca `403`.
+
+    ## Paginação
+    Listagens usam cursor opaco. O cliente não deve interpretar o cursor.
+  contact:
+    name: Messaging Platform Engineering
+  license:
+    name: Proprietary
+    url: https://messaging.vellute.com
+servers:
+  - url: https://message.vellute.online
+    description: URL de produção desejada; ainda não configurada
+  - url: https://vellute-messaging-preview.vercel.app
+    description: Preview (não usar em produção)
+tags:
+  - name: Health
+    description: Disponibilidade e versão do serviço.
+  - name: Organization
+    description: Dados da organização autenticada.
+  - name: Admin
+    description: Provisionamento de organizações e credenciais pela plataforma.
+  - name: Tenants
+    description: Unidades de negócio isoladas dentro de uma organização.
+  - name: Connections
+    description: Embedded Signup, credenciais Meta e saúde do número.
+  - name: Templates
+    description: Espelho local do ciclo de vida de templates na Meta.
+  - name: Messages
+    description: Aceite, consulta e cancelamento de envios.
+  - name: Scheduled messages
+    description: Agendamento de envios futuros.
+  - name: Contacts
+    description: Consentimento e opt-out de canal.
+  - name: Webhook endpoints
+    description: Configuração e histórico de entrega de eventos ao consumidor.
+  - name: Meta webhooks
+    description: Verificação e recebimento de eventos da Meta.
+security:
+  - OrganizationHmac: []
+paths:
+  /v1/health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Verifica saúde do serviço
+      security: []
+      responses:
+        '200':
+          description: Serviço operacional
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version, database]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, degraded]
+                  version:
+                    type: string
+                    example: 0.5.0
+                  database:
+                    type: string
+                    enum: [ok, unavailable]
+                  timestamp:
+                    type: string
+                    format: date-time
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/organization:
+    get:
+      tags: [Organization]
+      operationId: getOrganization
+      summary: Consulta a organização autenticada
+      responses:
+        '200':
+          description: Organização encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Organization]
+      operationId: updateOrganization
+      summary: Atualiza nome ou metadados da organização
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrganizationRequest'
+      responses:
+        '200':
+          description: Organização atualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/tenants:
+    get:
+      tags: [Tenants]
+      operationId: listTenants
+      summary: Lista tenants da organização
+      parameters:
+        - name: externalId
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tenant'
+                  nextCursor:
+                    type: [string, "null"]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Tenants]
+      operationId: upsertTenant
+      summary: Cria ou atualiza um tenant por externalId
+      description: |
+        O `externalId` é definido pelo consumidor e é único por organização. Repetir a chamada
+        com o mesmo `externalId` atualiza o tenant existente; o `tenantId` nunca muda.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+      responses:
+        '200':
+          description: Tenant existente atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '201':
+          description: Tenant criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/tenants/{tenantId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Tenants]
+      operationId: getTenant
+      summary: Consulta um tenant
+      responses:
+        '200':
+          description: Tenant encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Tenants]
+      operationId: updateTenant
+      summary: Atualiza nome ou metadados de um tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantRequest'
+      responses:
+        '200':
+          description: Tenant atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/tenants/{tenantId}/connections:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Connections]
+      operationId: listConnections
+      summary: Lista conexões WhatsApp do tenant
+      responses:
+        '200':
+          description: Lista de conexões
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Connection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Connections]
+      operationId: completeEmbeddedSignup
+      summary: Conclui o Embedded Signup e cria a conexão
+      description: |
+        Recebe o resultado do `FB.login` (v4). O serviço valida a sessão, troca o `code`
+        por token, assina o app na WABA, registra o número com o PIN informado e persiste
+        a conexão com o token cifrado.
+
+        O `code` expira em 5 minutos e é de uso único.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteSignupRequest'
+      responses:
+        '201':
+          description: Conexão criada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/tenants/{tenantId}/connections/embedded-signup-sessions:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Connections]
+      operationId: createEmbeddedSignupSession
+      summary: Cria uma sessão de Embedded Signup v4
+      description: |
+        Retorna o `configId` para o front-end abrir o Facebook Login for Business e um
+        `state` de uso único, com TTL de 10 minutos. O `state` deve ser devolvido na
+        conclusão; o servidor guarda apenas o hash.
+      responses:
+        '201':
+          description: Sessão criada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignupSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Já existe sessão pendente para o tenant
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/tenants/{tenantId}/connections/{connectionId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ConnectionId'
+    get:
+      tags: [Connections]
+      operationId: getConnection
+      summary: Consulta uma conexão
+      responses:
+        '200':
+          description: Conexão encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Connections]
+      operationId: disconnectConnection
+      summary: Desconecta a conexão
+      description: Impede novos envios e mantém o histórico. Não apaga dados da Meta.
+      responses:
+        '204':
+          description: Conexão desconectada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/tenants/{tenantId}/connections/{connectionId}/sync:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ConnectionId'
+    post:
+      tags: [Connections]
+      operationId: syncConnection
+      summary: Sincroniza metadados da conexão com a Meta
+      description: Consulta qualidade, limite de mensagens e status do número.
+      responses:
+        '202':
+          description: Sincronização enfileirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedJob'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/tenants/{tenantId}/connections/{connectionId}/register:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ConnectionId'
+    post:
+      tags: [Connections]
+      operationId: registerConnection
+      summary: Reprocessa o registro do número com novo PIN
+      description: Usado quando o registro inicial falhou por PIN incorreto ou expirado.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin]
+              properties:
+                pin:
+                  type: string
+                  pattern: '^\d{6}$'
+      responses:
+        '200':
+          description: Número registrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/tenants/{tenantId}/templates:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Templates]
+      operationId: listTemplates
+      summary: Lista templates do tenant
+      parameters:
+        - name: connectionId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/TemplateStatus'
+        - name: language
+          in: query
+          schema:
+            type: string
+            example: pt_BR
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Template'
+                  nextCursor:
+                    type: [string, "null"]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Templates]
+      operationId: createTemplate
+      summary: Cria um template utilitário
+      description: O template nasce `PENDING` e depende de aprovação assíncrona da Meta.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTemplateRequest'
+      responses:
+        '201':
+          description: Template criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/tenants/{tenantId}/templates/sync:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Templates]
+      operationId: syncTemplates
+      summary: Sincroniza templates da WABA
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [connectionId]
+              properties:
+                connectionId:
+                  type: string
+                  format: uuid
+      responses:
+        '202':
+          description: Sincronização enfileirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedJob'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/tenants/{tenantId}/templates/{templateId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/TemplateId'
+    get:
+      tags: [Templates]
+      operationId: getTemplate
+      summary: Consulta um template
+      responses:
+        '200':
+          description: Template encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Templates]
+      operationId: updateTemplate
+      summary: Atualiza componentes de um template editável
+      description: Permitido apenas para templates `PENDING` ou `REJECTED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [components]
+              properties:
+                components:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/TemplateComponent'
+      responses:
+        '200':
+          description: Template atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    delete:
+      tags: [Templates]
+      operationId: deleteTemplate
+      summary: Exclui um template
+      responses:
+        '204':
+          description: Template excluído
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/tenants/{tenantId}/messages:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Messages]
+      operationId: sendMessage
+      summary: Aceita uma mensagem para envio assíncrono
+      description: |
+        Valida tenant, conexão, template, consentimento e telefone; persiste a mensagem
+        como `QUEUED`; publica na fila e responde `202`.
+
+        Repetir a chamada com a mesma `Idempotency-Key` e o mesmo corpo retorna a resposta
+        original com `Idempotency-Replayed: true`. Corpo diferente com a mesma chave
+        retorna `409`. Falhas de negócio (`422`) não são gravadas como resposta
+        idempotente: após corrigir saldo ou dados, a mesma chave pode ser reutilizada.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        '202':
+          description: Mensagem aceita
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: boolean
+              description: "`true` quando a resposta veio de uma chave repetida."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      tags: [Messages]
+      operationId: listMessages
+      summary: Lista mensagens do tenant
+      parameters:
+        - name: connectionId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/MessageStatus'
+        - name: to
+          in: query
+          schema:
+            type: string
+            pattern: '^\+[1-9]\d{7,14}$'
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MessageSummary'
+                  nextCursor:
+                    type: [string, "null"]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/tenants/{tenantId}/messages/{messageId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/MessageId'
+    get:
+      tags: [Messages]
+      operationId: getMessage
+      summary: Consulta uma mensagem com histórico
+      responses:
+        '200':
+          description: Mensagem encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/tenants/{tenantId}/messages/{messageId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/MessageId'
+    post:
+      tags: [Messages]
+      operationId: cancelMessage
+      summary: Cancela uma mensagem ainda não despachada
+      responses:
+        '200':
+          description: Mensagem cancelada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/tenants/{tenantId}/scheduled-messages:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Scheduled messages]
+      operationId: createScheduledMessage
+      summary: Agenda uma mensagem para envio futuro
+      description: |
+        Aceita qualquer horizonte. O banco é o scheduler; um cron por minuto enfileira
+        os agendamentos vencidos.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SendMessageRequest'
+                - type: object
+                  required: [scheduledAt]
+                  properties:
+                    scheduledAt:
+                      type: string
+                      format: date-time
+                      description: Deve estar no futuro (mínimo 60 s).
+      responses:
+        '201':
+          description: Agendamento criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduledMessage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags: [Scheduled messages]
+      operationId: listScheduledMessages
+      summary: Lista agendamentos
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ScheduledStatus'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ScheduledMessage'
+                  nextCursor:
+                    type: [string, "null"]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/tenants/{tenantId}/scheduled-messages/{scheduledMessageId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ScheduledMessageId'
+    get:
+      tags: [Scheduled messages]
+      operationId: getScheduledMessage
+      summary: Consulta um agendamento
+      responses:
+        '200':
+          description: Agendamento encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduledMessage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Scheduled messages]
+      operationId: cancelScheduledMessage
+      summary: Cancela um agendamento pendente
+      responses:
+        '204':
+          description: Agendamento cancelado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/tenants/{tenantId}/contacts/{phoneE164}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/PhoneE164'
+    get:
+      tags: [Contacts]
+      operationId: getContact
+      summary: Consulta o consentimento de canal de um telefone
+      responses:
+        '200':
+          description: Contato encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/tenants/{tenantId}/contacts/{phoneE164}/consent:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/PhoneE164'
+    put:
+      tags: [Contacts]
+      operationId: setContactConsent
+      summary: Registra consentimento afirmado pelo consumidor
+      description: |
+        Usado quando o consumidor registra autorização no próprio cadastro. Não sobrescreve
+        opt-out originado de STOP no WhatsApp sem `force`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetConsentRequest'
+      responses:
+        '200':
+          description: Consentimento atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/webhook-endpoints:
+    get:
+      tags: [Webhook endpoints]
+      operationId: listWebhookEndpoints
+      summary: Lista endpoints de webhook da organização
+      responses:
+        '200':
+          description: Lista de endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookEndpoint'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Webhook endpoints]
+      operationId: createWebhookEndpoint
+      summary: Registra um endpoint de webhook
+      description: O segredo é exibido uma única vez na criação.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookEndpointRequest'
+      responses:
+        '201':
+          description: Endpoint criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/webhook-endpoints/{endpointId}:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+    get:
+      tags: [Webhook endpoints]
+      operationId: getWebhookEndpoint
+      summary: Consulta um endpoint de webhook
+      responses:
+        '200':
+          description: Endpoint encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpoint'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Webhook endpoints]
+      operationId: updateWebhookEndpoint
+      summary: Atualiza URL, eventos ou status do endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWebhookEndpointRequest'
+      responses:
+        '200':
+          description: Endpoint atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    delete:
+      tags: [Webhook endpoints]
+      operationId: deleteWebhookEndpoint
+      summary: Remove um endpoint de webhook
+      responses:
+        '204':
+          description: Endpoint removido
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/webhook-endpoints/{endpointId}/rotate-secret:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+    post:
+      tags: [Webhook endpoints]
+      operationId: rotateWebhookSecret
+      summary: Rotaciona o segredo de assinatura do endpoint
+      description: O segredo anterior continua válido por 24 h para sobreposição.
+      responses:
+        '200':
+          description: Segredo rotacionado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookSecret'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/webhook-endpoints/{endpointId}/test:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+    post:
+      tags: [Webhook endpoints]
+      operationId: testWebhookEndpoint
+      summary: Envia um evento de teste assinado
+      responses:
+        '202':
+          description: Entrega de teste enfileirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedJob'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/webhook-deliveries:
+    get:
+      tags: [Webhook endpoints]
+      operationId: listWebhookDeliveries
+      summary: Lista entregas de eventos
+      parameters:
+        - name: endpointId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/DeliveryStatus'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookDeliverySummary'
+                  nextCursor:
+                    type: [string, "null"]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/webhook-deliveries/{deliveryId}:
+    parameters:
+      - $ref: '#/components/parameters/DeliveryId'
+    get:
+      tags: [Webhook endpoints]
+      operationId: getWebhookDelivery
+      summary: Consulta uma entrega com payload
+      responses:
+        '200':
+          description: Entrega encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDelivery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/webhook-deliveries/{deliveryId}/retry:
+    parameters:
+      - $ref: '#/components/parameters/DeliveryId'
+    post:
+      tags: [Webhook endpoints]
+      operationId: retryWebhookDelivery
+      summary: Reenfileira uma entrega falha
+      responses:
+        '202':
+          description: Reentrega enfileirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedJob'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/admin/organizations:
+    post:
+      tags: [Admin]
+      operationId: createOrganization
+      summary: Cria uma organização
+      description: |
+        Criação idempotente por `externalId`. Se já existir uma organização com o mesmo
+        `externalId`, retorna `200` com o recurso existente e não altera os dados.
+      security:
+        - PlatformHmac: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrganizationRequest'
+      responses:
+        '200':
+          description: Organização já existente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '201':
+          description: Organização criada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/admin/organizations/{organizationId}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      tags: [Admin]
+      operationId: adminGetOrganization
+      summary: Consulta uma organização
+      security:
+        - PlatformHmac: []
+      responses:
+        '200':
+          description: Organização encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Admin]
+      operationId: adminUpdateOrganization
+      summary: Atualiza status, nome ou modelo de cobrança
+      security:
+        - PlatformHmac: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrganizationRequest'
+      responses:
+        '200':
+          description: Organização atualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/admin/organizations/{organizationId}/credentials:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      tags: [Admin]
+      operationId: listCredentials
+      summary: Lista credenciais da organização
+      security:
+        - PlatformHmac: []
+      responses:
+        '200':
+          description: Lista de credenciais
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApiCredential'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Admin]
+      operationId: createCredential
+      summary: Emite uma credencial para a organização
+      description: O segredo é exibido uma única vez.
+      security:
+        - PlatformHmac: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCredentialRequest'
+      responses:
+        '201':
+          description: Credencial criada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/admin/organizations/{organizationId}/credentials/{keyId}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/KeyId'
+    post:
+      tags: [Admin]
+      operationId: revokeCredential
+      summary: Revoga uma credencial
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      security:
+        - PlatformHmac: []
+      responses:
+        '200':
+          description: Credencial revogada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiCredential'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /webhooks/meta:
+    get:
+      tags: [Meta webhooks]
+      operationId: verifyMetaWebhook
+      summary: Verificação do webhook pela Meta
+      security: []
+      parameters:
+        - name: hub.mode
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [subscribe]
+        - name: hub.verify_token
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: hub.challenge
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Desafio devolvido como texto puro
+          content:
+            text/plain:
+              schema:
+                type: string
+        '403':
+          description: Token inválido
+    post:
+      tags: [Meta webhooks]
+      operationId: receiveMetaWebhook
+      summary: Recebe eventos da Meta
+      description: |
+        Valida `X-Hub-Signature-256` sobre o corpo bruto, persiste o evento com chave de
+        deduplicação, enfileira o processamento e responde `200` rapidamente.
+      security: []
+      parameters:
+        - name: X-Hub-Signature-256
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^sha256=[a-f0-9]{64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Evento aceito (ou duplicado ignorado)
+        '400':
+          description: Corpo inválido
+        '401':
+          description: Assinatura inválida
+        '413':
+          description: Corpo acima de 3 MB
+        '500':
+          description: Falha temporária; a Meta reenviará
+
+components:
+  securitySchemes:
+    OrganizationHmac:
+      type: apiKey
+      in: header
+      name: X-Messaging-Key-Id
+      description: |
+        Autenticação HMAC da organização. Além deste cabeçalho, enviar
+        `X-Messaging-Timestamp`, `X-Messaging-Nonce` e `X-Messaging-Signature`.
+        Ver descrição da API.
+    PlatformHmac:
+      type: apiKey
+      in: header
+      name: X-Platform-Key-Id
+      description: |
+        Autenticação HMAC da plataforma para rotas `/v1/admin/*`. Além deste cabeçalho,
+        enviar `X-Platform-Timestamp`, `X-Platform-Nonce` e `X-Platform-Signature`.
+
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      description: UUID do tenant, gerado pelo Messaging.
+      schema:
+        type: string
+        format: uuid
+    OrganizationId:
+      name: organizationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ConnectionId:
+      name: connectionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TemplateId:
+      name: templateId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MessageId:
+      name: messageId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ScheduledMessageId:
+      name: scheduledMessageId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    EndpointId:
+      name: endpointId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DeliveryId:
+      name: deliveryId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    KeyId:
+      name: keyId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 100
+    PhoneE164:
+      name: phoneE164
+      in: path
+      required: true
+      description: Telefone em E.164, com `+` URL-encoded (`%2B`).
+      schema:
+        type: string
+        pattern: '^\+[1-9]\d{7,14}$'
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 512
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Chave única por organização, 8–128 caracteres. Reutilização com corpo diferente retorna `409`.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+
+  headers:
+    RetryAfter:
+      description: Segundos até nova tentativa.
+      schema:
+        type: integer
+
+  responses:
+    BadRequest:
+      description: Requisição malformada
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Assinatura ausente ou inválida
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Recurso não encontrado para esta organização ou tenant
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Conflito de estado ou idempotência
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnprocessableEntity:
+      description: Regra de negócio violada
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: Limite de taxa excedido
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: Dependência indisponível
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    Organization:
+      type: object
+      required: [id, externalId, name, status, metaBillingMode, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        externalId:
+          type: string
+          description: Identificador opaco definido pelo consumidor.
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrganizationStatus'
+        metaBillingMode:
+          $ref: '#/components/schemas/MetaBillingMode'
+        metadata:
+          type: [object, "null"]
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    OrganizationStatus:
+      type: string
+      enum: [active, suspended, disabled]
+
+    MetaBillingMode:
+      type: string
+      enum: [DIRECT, PLATFORM]
+
+    CreateOrganizationRequest:
+      type: object
+      required: [externalId, name]
+      properties:
+        externalId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        metaBillingMode:
+          $ref: '#/components/schemas/MetaBillingMode'
+        metadata:
+          type: object
+          additionalProperties: true
+
+    UpdateOrganizationRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          $ref: '#/components/schemas/OrganizationStatus'
+        metaBillingMode:
+          $ref: '#/components/schemas/MetaBillingMode'
+        metadata:
+          type: object
+          additionalProperties: true
+
+    Tenant:
+      type: object
+      required: [id, organizationId, externalId, name, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        externalId:
+          type: string
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/TenantStatus'
+        metadata:
+          type: [object, "null"]
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    TenantStatus:
+      type: string
+      enum: [active, suspended, disabled]
+
+    CreateTenantRequest:
+      type: object
+      required: [externalId, name]
+      properties:
+        externalId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        metadata:
+          type: object
+          additionalProperties: true
+
+    UpdateTenantRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        metadata:
+          type: object
+          additionalProperties: true
+
+    ApiCredential:
+      type: object
+      required: [keyId, status, createdAt]
+      properties:
+        keyId:
+          type: string
+        label:
+          type: [string, "null"]
+        status:
+          $ref: '#/components/schemas/CredentialStatus'
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    CredentialStatus:
+      type: string
+      enum: [ACTIVE, REVOKED, EXPIRED]
+
+    CreateCredentialRequest:
+      type: object
+      properties:
+        label:
+          type: string
+          maxLength: 100
+        expiresAt:
+          type: string
+          format: date-time
+
+    CredentialCreated:
+      type: object
+      required: [credential, secret]
+      properties:
+        credential:
+          $ref: '#/components/schemas/ApiCredential'
+        secret:
+          type: string
+          description: Exibido uma única vez; não é recuperável depois.
+
+    Connection:
+      type: object
+      required: [id, tenantId, wabaId, phoneNumberId, displayPhoneNumber, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        wabaId:
+          type: string
+        phoneNumberId:
+          type: string
+        businessId:
+          type: [string, "null"]
+        displayPhoneNumber:
+          type: string
+          example: '+5511999999999'
+        verifiedName:
+          type: [string, "null"]
+        status:
+          $ref: '#/components/schemas/ConnectionStatus'
+        qualityRating:
+          type: [string, "null"]
+          enum: [GREEN, YELLOW, RED, null]
+        messagingLimit:
+          type: [string, "null"]
+          example: TIER_250
+        registeredAt:
+          type: [string, "null"]
+          format: date-time
+        lastSyncedAt:
+          type: [string, "null"]
+          format: date-time
+        lastErrorCode:
+          type: [string, "null"]
+        lastErrorTitle:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ConnectionStatus:
+      type: string
+      enum: [pending, connected, restricted, disconnected, error]
+
+    CompleteSignupRequest:
+      type: object
+      required: [sessionId, code, wabaId, phoneNumberId, pin]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 10
+          description: Código retornado pelo Facebook Login for Business.
+        wabaId:
+          type: string
+          description: ID da conta WhatsApp Business (Messaging account).
+        phoneNumberId:
+          type: string
+          description: ID do número na Cloud API.
+        businessId:
+          type: string
+          description: ID do portfólio Meta, quando retornado.
+        pin:
+          type: string
+          pattern: '^\d{6}$'
+          description: PIN de verificação em duas etapas do número.
+
+    SignupSession:
+      type: object
+      required: [sessionId, configId, state, expiresAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        configId:
+          type: string
+          description: "`config_id` do Facebook Login for Business."
+        state:
+          type: string
+          description: Valor opaco de uso único; devolver na conclusão.
+        expiresAt:
+          type: string
+          format: date-time
+
+    Template:
+      type: object
+      required: [id, tenantId, connectionId, name, language, category, status, components]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        connectionId:
+          type: string
+          format: uuid
+        metaTemplateId:
+          type: [string, "null"]
+        name:
+          type: string
+          pattern: '^[a-z0-9_]{1,512}$'
+        language:
+          type: string
+          example: pt_BR
+        category:
+          $ref: '#/components/schemas/TemplateCategory'
+        status:
+          $ref: '#/components/schemas/TemplateStatus'
+        parameterFormat:
+          type: [string, "null"]
+          enum: [NAMED, POSITIONAL, null]
+        components:
+          type: array
+          items:
+            $ref: '#/components/schemas/TemplateComponent'
+        rejectedReason:
+          type: [string, "null"]
+        lastSyncedAt:
+          type: [string, "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    TemplateCategory:
+      type: string
+      enum: [UTILITY, MARKETING, AUTHENTICATION]
+
+    TemplateStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED, PAUSED, DISABLED, DELETED]
+
+    TemplateComponent:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [HEADER, BODY, FOOTER, BUTTONS]
+        format:
+          type: string
+          enum: [TEXT, IMAGE, VIDEO, DOCUMENT, LOCATION]
+        text:
+          type: string
+          maxLength: 1024
+        example:
+          type: object
+          additionalProperties: true
+        buttons:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    CreateTemplateRequest:
+      type: object
+      required: [connectionId, name, language, category, components]
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          pattern: '^[a-z0-9_]{1,512}$'
+        language:
+          type: string
+          example: pt_BR
+        category:
+          type: string
+          enum: [UTILITY]
+          description: Apenas `UTILITY` é aceito no MVP.
+        components:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/TemplateComponent'
+
+    TemplateParameter:
+      type: object
+      required: [type, value]
+      properties:
+        type:
+          type: string
+          enum: [header, body, button]
+        name:
+          type: string
+          description: Obrigatório para templates com parâmetros nomeados.
+        index:
+          type: integer
+          minimum: 1
+          description: Obrigatório para templates posicionais; começa em 1 ({{1}}).
+        value:
+          type: string
+          maxLength: 1024
+
+    SendMessageRequest:
+      type: object
+      required: [to, type, template]
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+          description: Obrigatório quando o tenant tem mais de uma conexão ativa.
+        to:
+          type: string
+          pattern: '^\+[1-9]\d{7,14}$'
+          example: '+5511999999999'
+        type:
+          type: string
+          enum: [template]
+          description: "MVP aceita apenas `template`. `text` entra na fase 2."
+        template:
+          type: object
+          required: [name, language]
+          properties:
+            name:
+              type: string
+            language:
+              type: string
+              example: pt_BR
+            parameters:
+              type: array
+              items:
+                $ref: '#/components/schemas/TemplateParameter'
+        metadata:
+          type: object
+          additionalProperties: true
+          description: Correlação opaca do consumidor. Não é usada para roteamento.
+
+    MessageAccepted:
+      type: object
+      required: [messageId, status, createdAt]
+      properties:
+        messageId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/MessageStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    MessageSummary:
+      type: object
+      required: [id, tenantId, connectionId, to, type, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        connectionId:
+          type: string
+          format: uuid
+        to:
+          type: string
+        type:
+          type: string
+          enum: [template]
+        templateName:
+          type: [string, "null"]
+        status:
+          $ref: '#/components/schemas/MessageStatus'
+        wamid:
+          type: [string, "null"]
+        providerErrorCode:
+          type: [string, "null"]
+        providerErrorTitle:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Message:
+      allOf:
+        - $ref: '#/components/schemas/MessageSummary'
+        - type: object
+          properties:
+            payload:
+              type: object
+              additionalProperties: true
+            metadata:
+              type: object
+              additionalProperties: true
+            queuedAt:
+              type: string
+              format: date-time
+            sentAt:
+              type: [string, "null"]
+              format: date-time
+            deliveredAt:
+              type: [string, "null"]
+              format: date-time
+            readAt:
+              type: [string, "null"]
+              format: date-time
+            failedAt:
+              type: [string, "null"]
+              format: date-time
+            attempts:
+              type: array
+              items:
+                $ref: '#/components/schemas/MessageAttempt'
+            events:
+              type: array
+              items:
+                $ref: '#/components/schemas/MessageEvent'
+
+    MessageStatus:
+      type: string
+      enum: [QUEUED, DISPATCHING, SENT, DELIVERED, READ, FAILED, CANCELED, UNKNOWN]
+
+    MessageAttempt:
+      type: object
+      required: [attemptNumber, outcome, startedAt]
+      properties:
+        attemptNumber:
+          type: integer
+        outcome:
+          type: string
+          enum: [SUCCESS, TRANSIENT_ERROR, PERMANENT_ERROR, UNKNOWN]
+        httpStatus:
+          type: [integer, "null"]
+        providerErrorCode:
+          type: [string, "null"]
+        providerErrorTitle:
+          type: [string, "null"]
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: [string, "null"]
+          format: date-time
+        durationMs:
+          type: [integer, "null"]
+
+    MessageEvent:
+      type: object
+      required: [status, occurredAt, source]
+      properties:
+        status:
+          $ref: '#/components/schemas/MessageStatus'
+        occurredAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum: [WEBHOOK, API, RECONCILE]
+
+    ScheduledMessage:
+      type: object
+      required: [id, tenantId, connectionId, to, type, scheduledAt, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        connectionId:
+          type: string
+          format: uuid
+        to:
+          type: string
+        type:
+          type: string
+          enum: [template]
+        templateName:
+          type: [string, "null"]
+        scheduledAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/ScheduledStatus'
+        messageId:
+          type: [string, "null"]
+          format: uuid
+        failureReason:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+
+    ScheduledStatus:
+      type: string
+      enum: [SCHEDULED, CLAIMED, ENQUEUED, CANCELED, FAILED]
+
+    Contact:
+      type: object
+      required: [phoneE164, optInStatus]
+      properties:
+        phoneE164:
+          type: string
+        optInStatus:
+          type: string
+          enum: [OPTED_IN, OPTED_OUT, UNKNOWN]
+        optInSource:
+          type: [string, "null"]
+          enum: [CONSUMER_ASSERTED, WHATSAPP_REPLY, MANUAL, null]
+        optInAt:
+          type: [string, "null"]
+          format: date-time
+        optOutAt:
+          type: [string, "null"]
+          format: date-time
+        lastInboundAt:
+          type: [string, "null"]
+          format: date-time
+
+    SetConsentRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [opted_in, opted_out]
+        source:
+          type: string
+          enum: [consumer_asserted, manual]
+          default: consumer_asserted
+        force:
+          type: boolean
+          default: false
+          description: Permite reverter um opt-out de canal. Requer justificativa.
+        reason:
+          type: string
+          maxLength: 500
+
+    WebhookEndpoint:
+      type: object
+      required: [id, url, events, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/WebhookEndpointStatus'
+        description:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    WebhookEndpointStatus:
+      type: string
+      enum: [ACTIVE, DISABLED]
+
+    CreateWebhookEndpointRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: HTTPS público; redes privadas e loopback são rejeitados.
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+              - message.status_updated
+              - template.status_updated
+              - connection.status_updated
+              - webhook.test
+        description:
+          type: string
+          maxLength: 200
+
+    UpdateWebhookEndpointRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+              - message.status_updated
+              - template.status_updated
+              - connection.status_updated
+              - webhook.test
+        status:
+          $ref: '#/components/schemas/WebhookEndpointStatus'
+        description:
+          type: string
+          maxLength: 200
+
+    WebhookEndpointCreated:
+      type: object
+      required: [endpoint, secret]
+      properties:
+        endpoint:
+          $ref: '#/components/schemas/WebhookEndpoint'
+        secret:
+          type: string
+          description: Exibido uma única vez; use para validar `X-Messaging-Signature`.
+
+    WebhookSecret:
+      type: object
+      required: [secret, rotatedAt]
+      properties:
+        secret:
+          type: string
+          description: Novo segredo, exibido uma única vez.
+        rotatedAt:
+          type: string
+          format: date-time
+
+    WebhookDeliverySummary:
+      type: object
+      required: [id, endpointId, eventId, eventType, status, attempts, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        endpointId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+        eventType:
+          type: string
+        status:
+          $ref: '#/components/schemas/DeliveryStatus'
+        attempts:
+          type: integer
+        lastResponseStatus:
+          type: [integer, "null"]
+        lastError:
+          type: [string, "null"]
+        nextAttemptAt:
+          type: [string, "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        deliveredAt:
+          type: [string, "null"]
+          format: date-time
+
+    DeliveryStatus:
+      type: string
+      enum: [PENDING, SUCCEEDED, FAILED]
+
+    WebhookDelivery:
+      allOf:
+        - $ref: '#/components/schemas/WebhookDeliverySummary'
+        - type: object
+          properties:
+            payload:
+              type: object
+              additionalProperties: true
+
+    AcceptedJob:
+      type: object
+      required: [status, resourceId]
+      properties:
+        status:
+          type: string
+          enum: [accepted]
+        resourceId:
+          type: string
+          description: ID do recurso cuja execução foi enfileirada.
+
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://messaging.vellute.com/problems/validation
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          description: Código estável para tratamento programático.
+          enum:
+            - invalid_request
+            - unauthorized
+            - forbidden
+            - not_found
+            - conflict
+            - idempotency_conflict
+            - organization_suspended
+            - tenant_suspended
+            - connection_not_connected
+            - template_not_approved
+            - template_variables_mismatch
+            - recipient_opted_out
+            - invalid_phone
+            - webhook_endpoint_disabled
+            - invalid_webhook_url
+            - rate_limited
+            - provider_unavailable
+            - internal_error
+        requestId:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+              message:
+                type: string

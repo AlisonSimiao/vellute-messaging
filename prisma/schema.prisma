@@ -1,0 +1,90 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+enum ApiCredentialStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+model Organization {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  externalId      String             @unique
+  name            String
+  status          OrganizationStatus @default(ACTIVE)
+  metaBillingMode String             @default("DIRECT")
+  metadata        Json?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  tenants         Tenant[]
+  credentials     ApiCredential[]
+
+  @@map("organizations")
+}
+
+model Tenant {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @db.Uuid
+  externalId     String
+  name           String
+  status         TenantStatus @default(ACTIVE)
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, externalId])
+  @@index([organizationId, status])
+  @@map("tenants")
+}
+
+model ApiCredential {
+  id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String              @db.Uuid
+  keyId            String              @unique
+  secretCiphertext Bytes
+  secretKeyId      String
+  label            String?
+  status           ApiCredentialStatus @default(ACTIVE)
+  expiresAt        DateTime?
+  lastUsedAt       DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  organization     Organization        @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, status])
+  @@map("api_credentials")
+}
+
+model IdempotencyRecord {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scope              String
+  key                String
+  requestHash        String
+  responseCiphertext Bytes
+  responseKeyId      String
+  responseStatus     Int
+  createdAt          DateTime @default(now())
+  expiresAt          DateTime
+
+  @@unique([scope, key])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}

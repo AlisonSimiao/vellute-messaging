@@ -18,7 +18,7 @@
 | Infraestrutura | 🟡 parcial | Neon de desenvolvimento em `aws-us-east-1`; projeto Vercel ligado ao GitHub para `iad1`; produção ainda não configurada |
 | Roadmap | 🟡 proposto | 10 semanas, 1–2 devs |
 | Implementação | 🟡 Fase 2 | HMAC, provisionamento de organização/credenciais, isolamento e idempotência; sem integração WhatsApp |
-| Recursos Vercel/Neon | 🟡 parcial | Banco de desenvolvimento próprio em `aws-us-east-1` e database separado `vellute_messaging_dev` no projeto Vellute em `aws-sa-east-1`; Vercel Hobby sem variáveis nem deployment |
+| Recursos Vercel/Neon | 🟡 parcial | Banco de desenvolvimento próprio em `aws-us-east-1` e database separado `vellute_messaging_dev` no projeto Vellute em `aws-sa-east-1`; preview Vercel protegido por SSO, sem variáveis de aplicação |
 
 ## 2. Documentos
 
@@ -122,8 +122,10 @@
 - A equipe atual está no plano Hobby, limitado a uso pessoal ou não comercial pelos
   [Termos da Vercel](https://vercel.com/legal/terms#hobby-plan); não é adequado para produção
   comercial. A equipe precisa migrar para um plano pago antes de publicar o serviço.
+- O preview `dev-preview` está READY, em `iad1`, protegido por Vercel Auth. O health check responde
+  `503 degraded` enquanto `DATABASE_URL` não estiver configurada.
 - O projeto `vellute-messaging` não tem domínio nem variáveis de ambiente configuradas; a proteção
-  Vercel Auth cobre todos os deployments, exceto domínios customizados.
+  Vercel Auth cobre todos os deployments.
 - Vercel Queues existe (beta): tópicos, consumer groups, `@vercel/queue`, `handleCallback`,
   `send`, entrega at-least-once, retries, idempotency keys, delay.
 - Retenção de fila: 60 s a 7 dias (padrão 24 h); delay máximo de 7 dias limitado ao TTL;
@@ -187,4 +189,5 @@
 | 2026-12-06 | Revisão 0.6: pré-pago confirmado fora do MVP; 1 crédito por mensagem não aprovado; preço, estorno e expiração adiados; retenção 12/30/60 meses aprovada; região `iad1`/`aws-us-east-1` aprovada para o piloto; disponibilidade 99,9% mantida. |
 | 2026-12-06 | Revisão 0.7: iniciada a Fase 1; provisionado o projeto Neon `vellute-messaging` de desenvolvimento em `aws-us-east-1`, branch `main`, PostgreSQL 17 e compute 0,25–0,5 CU; aplicadas e verificadas tabelas de organização, tenant, credenciais e histórico Prisma; criado usuário de aplicação com acesso read/write ao schema `public`. Credenciais não foram gravadas no repositório. |
 | 2026-12-06 | Revisão 0.8: criado projeto Vercel `vellute-messaging` na equipe Hobby, ligado ao repositório GitHub e configurado para funções em `iad1`; deployment não iniciado porque o repositório ainda não tem branch padrão/commit. Proteção padrão da equipe mantida. |
-| 2026-12-06 | Revisão 0.9: implementada a base da API da Fase 2 (HMAC, organizações, credenciais, tenants e idempotência); aplicadas as migrações inicial e de idempotência no Neon de desenvolvimento. Testes, lint, typecheck e build passaram. Nenhuma variável de produção, domínio, push ou deployment foi configurado. |
+| 2026-12-06 | Revisão 0.9: implementada a base da API da Fase 2 (HMAC, organizações, credenciais, tenants e idempotência); aplicadas as migrações inicial e de idempotência no Neon de desenvolvimento. Testes, lint, typecheck e build passaram. |
+| 2026-12-06 | Revisão 0.10: criado database separado `vellute_messaging_dev` no projeto Neon Vellute, com role restrito e migrações verificadas; criado preview Vercel em `dev-preview`, protegido por SSO. Corrigido build para gerar Prisma Client. Preview está READY, mas retorna health degradado sem `DATABASE_URL` e demais variáveis. Domínio `message.vellute.online` não conectado; produção comercial permanece bloqueada pelo plano Hobby. |

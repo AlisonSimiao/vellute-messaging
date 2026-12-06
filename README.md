@@ -6,7 +6,8 @@ Plataforma independente de mensagens transacionais via **WhatsApp Business Platf
 > **Status: fase 2 em andamento.** API de administração, autenticação HMAC, isolamento de tenants
 > e idempotência estão implementados. Migrações aplicadas em bancos de desenvolvimento isolados
 > (`aws-us-east-1` e, a pedido do usuário, `aws-sa-east-1`). Vercel está no plano Hobby, sem
-> variáveis nem deployment; produção comercial não está liberada.
+> variáveis de aplicação; há um preview privado protegido por Vercel Auth, mas o health check fica
+> degradado até configurar as variáveis. Não é produção nem está pronto para clientes.
 
 ## Stack
 
@@ -34,6 +35,8 @@ O health check da fundação está em `GET /v1/health`.
 As rotas implementadas atualmente estão em `/v1/organization`, `/v1/tenants` e
 `/v1/admin/organizations`; o restante do OpenAPI descreve o contrato-alvo e ainda não está
 implementado.
+Preview privado: [vellute-messaging](https://vellute-messaging-hmrqoe08v-superalisons-projects.vercel.app)
+(`dev-preview`, SSO obrigatório; depende de variáveis de ambiente ainda não configuradas).
 
 ```bash
 npm run lint

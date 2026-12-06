@@ -54,10 +54,10 @@ info:
     name: Proprietary
     url: https://messaging.vellute.com
 servers:
-  - url: https://message.vellute.online
-    description: URL de produção desejada; ainda não configurada
-  - url: https://vellute-messaging-preview.vercel.app
-    description: Preview (não usar em produção)
+  - url: https://vellute-messaging.vercel.app
+    description: Production na Vercel (protegida por SSO)
+  - url: https://vellute-messaging-git-dev-preview-superalisons-projects.vercel.app
+    description: Preview privado (protegido por SSO)
 tags:
   - name: Health
     description: Disponibilidade e versão do serviço.

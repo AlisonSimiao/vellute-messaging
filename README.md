@@ -35,8 +35,10 @@ O health check da fundação está em `GET /v1/health`.
 As rotas implementadas atualmente estão em `/v1/organization`, `/v1/tenants` e
 `/v1/admin/organizations`; o restante do OpenAPI descreve o contrato-alvo e ainda não está
 implementado.
+O Swagger UI está disponível em `/docs` e carrega a especificação de `docs/api/openapi.yaml`.
+Localmente, acesse `http://localhost:3000/docs` após iniciar `npm run dev`.
 Preview privado: [vellute-messaging](https://vellute-messaging-git-dev-preview-superalisons-projects.vercel.app)
-(`dev-preview`, SSO obrigatório; depende de variáveis de ambiente ainda não configuradas).
+(`dev-preview`, SSO obrigatório; variáveis de ambiente configuradas).
 
 ```bash
 npm run lint

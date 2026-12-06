@@ -35,7 +35,7 @@ O health check da fundação está em `GET /v1/health`.
 As rotas implementadas atualmente estão em `/v1/organization`, `/v1/tenants` e
 `/v1/admin/organizations`; o restante do OpenAPI descreve o contrato-alvo e ainda não está
 implementado.
-Preview privado: [vellute-messaging](https://vellute-messaging-hmrqoe08v-superalisons-projects.vercel.app)
+Preview privado: [vellute-messaging](https://vellute-messaging-git-dev-preview-superalisons-projects.vercel.app)
 (`dev-preview`, SSO obrigatório; depende de variáveis de ambiente ainda não configuradas).
 
 ```bash

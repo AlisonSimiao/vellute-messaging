@@ -185,7 +185,8 @@ const valid =
 - Corpo bruto é obrigatório; `JSON.stringify(req.body)` quebra a assinatura.
 - Limite de 3 MB (limite da Meta); rejeitar acima disso com `413`.
 - Assinatura inválida → `401`, sem persistir payload.
-- Responder `200` em até ~5 s; processamento pesado vai para a fila.
+- Responder `200` em até ~5 s; processamento pesado vai para a fila. Nesta etapa, apenas a
+  sanitização e a persistência do evento são síncronas.
 - **Não** confiar em IP de origem: a Meta não garante lista fixa.
 - mTLS é opcional e não substitui a assinatura.
 

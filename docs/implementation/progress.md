@@ -1,8 +1,8 @@
 # Progresso e decisões — vellute-messaging
 
 **Última atualização:** 2026-12-06
-**Versão:** 0.17 (páginas legais públicas e validadas em `message.vellute.online`)
-**Fase atual:** Fase 2 concluída; páginas legais publicadas; Fase 3 bloqueada por App Review/config_id
+**Versão:** 0.18 (webhook Meta de ingestão implementado)
+**Fase atual:** Fase 3 iniciada pelo webhook; Embedded Signup aguarda `config_id`/App Review
 **Ambiente de produção:** inexistente (apenas o deploy estático das páginas legais)
 
 ## 1. Status por área
@@ -17,7 +17,7 @@
 | Cobrança pré-paga | ⚪ pós-MVP | modelo definido (ADR-0016); implementação fora do MVP |
 | Infraestrutura | 🟡 parcial | Neon de desenvolvimento em `aws-us-east-1`; projeto Vercel ligado ao GitHub para `iad1`; produção ainda não configurada |
 | Roadmap | 🟡 proposto | 10 semanas, 1–2 devs |
-| Implementação | ✅ Fase 2 | HMAC, provisionamento de organização/credenciais, isolamento, idempotência e rate limit aplicados no Neon; Fase 3 bloqueada por App Review/config_id |
+| Implementação | 🟡 Fase 3 | Fase 2 concluída; webhook Meta (verificação, HMAC, deduplicação e sanitização) implementado e aplicado no Neon; conexão/Embedded Signup pendente |
 | Recursos Vercel/Neon | 🟡 parcial | Banco de desenvolvimento próprio em `aws-us-east-1` e database separado `vellute_messaging_dev` no projeto Vellute em `aws-sa-east-1`; deploy de produção da Vercel publicado em `https://message.vellute.online`, com apenas as páginas legais estáticas e sem variáveis de aplicação |
 
 ### 1.1 Status das fases
@@ -27,7 +27,7 @@
 | Fase 0 — desbloqueios Meta | 🟡 parcial | decisão de modelo `DIRECT`; termos, privacidade e exclusão de dados públicos e validados em `message.vellute.online` (ADR-0017) | Business Verification, App Review, `config_id` |
 | Fase 1 — fundação | 🟡 publicada com lacunas | repositório, Next.js 16/TS, Prisma + Neon dev, health check com banco, pino, preview Vercel em `iad1`, testes/lint/typecheck | CI (`.github`), Sentry/log drain, branch Neon por preview, aprovação formal dos ADRs |
 | Fase 2 — organizações e API base | ✅ concluída | HMAC de plataforma/organização, provisionamento de organização, credenciais e revogação, upsert/listagem/consulta de tenants, idempotência, isolamento por organização, `problem+json`, rate limit por organização/tenant/plataforma, testes de aceite e de IDOR, migrações aplicadas no Neon | — |
-| Fase 3+ | ⚪ não iniciada | — | conexão WhatsApp, templates, envio assíncrono, status, entrega de eventos |
+| Fase 3+ | 🟡 iniciada | webhook Meta com verificação, assinatura, deduplicação e ingestão sanitizada; migração `webhook_events` aplicada | conexão WhatsApp/Embedded Signup, templates, envio assíncrono, processamento de status, entrega de eventos |
 
 > O banco de desenvolvimento não foi promovido a produção. O deploy de produção da Vercel tem
 > apenas as páginas legais estáticas (sem variáveis de aplicação) e será usado para a validação
@@ -185,14 +185,15 @@
 
 ## 7. Próximas ações (ordem)
 
-1. Fechar as lacunas da Fase 1: pipeline de CI (lint, typecheck, testes, build), Sentry/log drain e branch Neon por preview.
-2. Revisar a implementação de auth/idempotência e ampliar os testes de integração.
-3. Atualizar OpenAPI conforme as rotas implementadas e manter as demais operações marcadas como alvo.
-4. Provisionar Neon e secrets isolados para produção; nunca usar o banco de desenvolvimento como produção.
-5. Migrar a equipe para plano pago antes de uso comercial; o domínio `message.vellute.online` já está público e validado.
-6. Implementar rotação de chaves e observabilidade antes de armazenar credenciais reais.
-7. Iniciar integração Meta somente após Business Verification, App Review e número de teste.
+1. Configurar `META_VERIFY_TOKEN` e `META_APP_SECRET` na Vercel e validar o webhook no painel da Meta.
+2. Concluir Business Verification, App Review, `config_id` e número de teste; implementar Embedded Signup e conexão.
+3. Fechar as lacunas da Fase 1: pipeline de CI (lint, typecheck, testes, build), Sentry/log drain e branch Neon por preview.
+4. Revisar a implementação de auth/idempotência e ampliar os testes de integração.
+5. Provisionar Neon e secrets isolados para produção; nunca usar o banco de desenvolvimento como produção.
+6. Migrar a equipe para plano pago antes de uso comercial; o domínio `message.vellute.online` já está público e validado.
+7. Implementar rotação de chaves e observabilidade antes de armazenar credenciais reais.
 8. Definir endpoint e segredo de webhook do consumidor para o piloto.
+9. Manter o OpenAPI atualizado conforme as rotas forem implementadas e as demais marcadas como alvo.
 
 ## 8. Changelog
 
@@ -215,3 +216,4 @@
 | 2026-12-06 | Revisão 0.15: criadas as páginas legais públicas do serviço (`/termos`, `/privacidade`, `/exclusao-de-dados`) com regras próprias do Messaging: retenção de 12 meses de mensagens, 30 dias de webhook, 60 meses de registro financeiro quando ativo, sem conteúdo inbound, modelo `DIRECT` e contato `privacidade@vellute.online`. Registrada a ADR-0017 como exceção ao modelo API-only. Falta URL pública: as páginas dependem de deploy/domínio da Vercel. Nenhum recurso de produção foi criado. |
 | 2026-12-06 | Revisão 0.16: commit `8a5a2e9` publicado em `dev-preview`; criado o deploy de produção `dpl_4YvgL1yBTCQMZNfMnpha1FSJ3jxo` a partir desse commit, com alias `message.vellute.online` e funções em `iad1`; Deployment Protection alterada para `all_except_custom_domains` (somente o domínio próprio fica público; URLs `*.vercel.app` seguem protegidas). O domínio ainda não resolve: falta o `CNAME message -> cname.vercel-dns.com` no GoDaddy, que é externo à Vercel. Deploy sem variáveis de aplicação; apenas as páginas estáticas são servidas. Nenhum banco de produção foi criado. |
 | 2026-12-06 | Revisão 0.17: `CNAME message -> cname.vercel-dns.com` criado no GoDaddy; `message.vellute.online` passou a resolver e a Vercel emitiu certificado Let's Encrypt válido até 2027-03-07 (UTC). As três páginas respondem `200` em HTTPS, inclusive com user-agent `facebookexternalhit`, sem redirecionamento para login. HTTP responde `308` para HTTPS. URLs prontas para a Meta: `/termos`, `/privacidade` e `/exclusao-de-dados`. Produção permanece sem banco e sem variáveis de aplicação. |
+| 2026-12-06 | Revisão 0.18: iniciada a Fase 3 pelo webhook da Meta. `GET /webhooks/meta` valida `hub.verify_token` em tempo constante e devolve o desafio; `POST /webhooks/meta` valida `X-Hub-Signature-256` sobre o corpo bruto (limite de 3 MB), normaliza mensagens e status, remove telefone, texto, mídia e perfil, classifica opt-in/opt-out em memória e persiste em `webhook_events` com chave de deduplicação. Migração `202612062330_webhook_events` aplicada no Neon. Testes: 37 unitários/rota e 47 com banco, todos verdes. OpenAPI 0.8.0. Produção ainda não tem `META_APP_SECRET`, `META_VERIFY_TOKEN` nem banco; apenas as páginas legais estão públicas. |

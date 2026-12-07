@@ -5,12 +5,13 @@ export const MAX_REQUEST_BODY_BYTES = 1_048_576;
 
 export async function readRequestBody(
   request: Request,
+  maxBytes: number = MAX_REQUEST_BODY_BYTES,
 ): Promise<{ body: Uint8Array } | { response: Response }> {
   const declaredLength = request.headers.get("content-length");
   if (
     declaredLength !== null &&
     Number.isFinite(Number(declaredLength)) &&
-    Number(declaredLength) > MAX_REQUEST_BODY_BYTES
+    Number(declaredLength) > maxBytes
   ) {
     return {
       response: problem(413, "request_too_large", "Request body is too large"),
@@ -29,7 +30,7 @@ export async function readRequestBody(
       if (done) break;
 
       totalBytes += value.byteLength;
-      if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+      if (totalBytes > maxBytes) {
         await reader.cancel();
         return {
           response: problem(

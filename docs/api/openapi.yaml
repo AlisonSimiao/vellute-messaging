@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Messaging API
-  version: 0.7.0
+  version: 0.8.0
   summary: Plataforma de mensagens transacionais via WhatsApp
   description: |
     API serviço-a-serviço de uma plataforma independente de mensagens transacionais.
@@ -27,8 +27,9 @@ info:
     ## Estado da implementação
     O contrato descreve o MVP-alvo. Nesta versão estão implementados o health check, consulta da
     organização autenticada, provisionamento de organizações e credenciais, criação/listagem/
-    atualização de tenants e rate limit por organização/tenant/plataforma. As demais operações
-    ainda não estão disponíveis.
+    atualização de tenants, rate limit por organização/tenant/plataforma e o webhook de ingestão
+    da Meta (verificação e assinatura). O processamento de status e o Embedded Signup ainda não
+    estão disponíveis.
 
     ## Rate limit
     Cada organização tem um limite por minuto; rotas de tenant também aplicam um limite por
@@ -1327,13 +1328,16 @@ paths:
                 type: string
         '403':
           description: Token inválido
+        '503':
+          description: Verify token não configurado
     post:
       tags: [Meta webhooks]
       operationId: receiveMetaWebhook
       summary: Recebe eventos da Meta
       description: |
-        Valida `X-Hub-Signature-256` sobre o corpo bruto, persiste o evento com chave de
-        deduplicação, enfileira o processamento e responde `200` rapidamente.
+        Valida `X-Hub-Signature-256` sobre o corpo bruto, sanitiza o evento e persiste com
+        chave de deduplicação. Responde `200` rapidamente; a Meta reenvia em caso de falha.
+        O processamento assíncrono de status será habilitado com a fila.
       security: []
       parameters:
         - name: X-Hub-Signature-256
@@ -1360,6 +1364,8 @@ paths:
           description: Corpo acima de 3 MB
         '500':
           description: Falha temporária; a Meta reenviará
+        '503':
+          description: App secret não configurado ou banco indisponível
 
 components:
   securitySchemes:

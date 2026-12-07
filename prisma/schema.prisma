@@ -24,6 +24,13 @@ enum ApiCredentialStatus {
   EXPIRED
 }
 
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
 model Organization {
   id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   externalId      String             @unique
@@ -98,4 +105,21 @@ model RateLimitCounter {
   @@id([key, windowStart])
   @@index([expiresAt])
   @@map("rate_limit_counters")
+}
+
+model WebhookEvent {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider       String             @default("META")
+  dedupeKey      String             @unique
+  objectType     String
+  payload        Json
+  signatureValid Boolean            @default(true)
+  status         WebhookEventStatus @default(RECEIVED)
+  attempts       Int                @default(0)
+  lastError      String?
+  receivedAt     DateTime           @default(now())
+  processedAt    DateTime?
+
+  @@index([status, receivedAt])
+  @@map("webhook_events")
 }

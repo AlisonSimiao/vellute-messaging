@@ -1,0 +1,109 @@
+import type { Prisma } from "@prisma/client";
+import {
+  isMetaChallengeValid,
+  isValidMetaSignature,
+  MAX_META_WEBHOOK_BYTES,
+  metaWebhookEnvelopeSchema,
+  normalizeMetaPayload,
+} from "@/core/application/webhooks/meta";
+import { getPrisma } from "@/core/infrastructure/db/prisma";
+import { logger } from "@/core/infrastructure/logging/logger";
+import { problem } from "@/core/shared/http/problem";
+import { readRequestBody } from "@/core/shared/http/request";
+
+function missingConfiguration(): Response {
+  logger.error("meta webhook is not configured");
+  return problem(503, "service_unavailable", "Service is not configured");
+}
+
+export async function GET(request: Request): Promise<Response> {
+  const verifyToken = process.env.META_VERIFY_TOKEN;
+  if (!verifyToken) return missingConfiguration();
+
+  const url = new URL(request.url);
+  const mode = url.searchParams.get("hub.mode");
+  const token = url.searchParams.get("hub.verify_token");
+  const challenge = url.searchParams.get("hub.challenge");
+
+  if (
+    mode !== "subscribe" ||
+    !challenge ||
+    !isMetaChallengeValid(token, verifyToken)
+  ) {
+    return problem(403, "forbidden", "Webhook verification failed");
+  }
+
+  return new Response(challenge, {
+    status: 200,
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const appSecret = process.env.META_APP_SECRET;
+  if (!appSecret) return missingConfiguration();
+
+  const bodyResult = await readRequestBody(request, MAX_META_WEBHOOK_BYTES);
+  if ("response" in bodyResult) return bodyResult.response;
+
+  if (
+    !isValidMetaSignature(
+      bodyResult.body,
+      request.headers.get("x-hub-signature-256"),
+      appSecret,
+    )
+  ) {
+    return problem(401, "invalid_signature", "Webhook signature is invalid");
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder().decode(bodyResult.body));
+  } catch {
+    return problem(400, "invalid_json", "Request body must be valid JSON");
+  }
+
+  const parsed = metaWebhookEnvelopeSchema.safeParse(value);
+  if (!parsed.success) {
+    return problem(
+      400,
+      "invalid_payload",
+      "Request body is not a Meta webhook envelope",
+    );
+  }
+
+  const events = normalizeMetaPayload(parsed.data);
+  if (events.length === 0) {
+    return Response.json({ received: 0, inserted: 0 });
+  }
+
+  try {
+    const result = await getPrisma().webhookEvent.createMany({
+      data: events.map((event) => ({
+        provider: "META",
+        dedupeKey: event.dedupeKey,
+        objectType: event.objectType,
+        payload: event.payload as Prisma.InputJsonValue,
+        signatureValid: true,
+        status: event.ignored ? "IGNORED" : "RECEIVED",
+      })),
+      skipDuplicates: true,
+    });
+
+    logger.info(
+      { events: events.length, inserted: result.count },
+      "meta webhook received",
+    );
+
+    return Response.json({ received: events.length, inserted: result.count });
+  } catch (error) {
+    logger.error(
+      { errorName: error instanceof Error ? error.name : "UnknownError" },
+      "meta webhook persistence failed",
+    );
+    return problem(503, "service_unavailable", "Service is unavailable");
+  }
+}

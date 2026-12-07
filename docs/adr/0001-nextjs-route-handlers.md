@@ -24,7 +24,9 @@ O app é **API-only**: sem páginas, sem `NEXT_PUBLIC_*`, sem estado de UI. A l�
 `src/core` (domínio/aplicação) e os route handlers são adapters finos.
 
 Exceção de documentação: `/docs` serve o Swagger UI a partir da especificação canônica em
-`docs/api/openapi.yaml`; nenhuma outra interface de produto é hospedada pelo serviço.
+`docs/api/openapi.yaml`. Exceção legal: `/termos`, `/privacidade` e `/exclusao-de-dados` são
+páginas públicas estáticas exigidas pela Meta (ADR-0017). Nenhuma outra interface de produto é
+hospedada pelo serviço.
 
 ## Consequências
 
@@ -46,7 +48,8 @@ Exceção de documentação: `/docs` serve o Swagger UI a partir da especificaç
 - `maxDuration` explícito por rota;
 - pool de banco pequeno por instância + pooler Neon;
 - `QueuePort` para permitir worker dedicado se necessário;
-- nenhuma página no projeto.
+- nenhuma página de produto no projeto; apenas `/docs` e as páginas legais públicas
+  (ADR-0017).
 
 ## Alternativas
 

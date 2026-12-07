@@ -23,6 +23,7 @@ Estados: **proposta** (aguarda aprovação), **aceita**, **substituída**, **rej
 | [0014](0014-entrega-de-eventos.md) | Entrega de eventos ao consumidor | proposta |
 | [0015](0015-sem-conteudo-inbound.md) | Não persistir conteúdo de mensagens recebidas | proposta |
 | [0016](0016-cobranca-pre-paga.md) | Cobrança pré-paga por tenant | aceita (modelo); implementação pós-MVP |
+| [0017](0017-paginas-legais-publicas.md) | Páginas legais públicas no serviço API-only | proposta |
 
 ## Como propor uma nova decisão
 

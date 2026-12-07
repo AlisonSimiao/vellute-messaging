@@ -152,7 +152,7 @@ export const dynamic = 'force-dynamic'
 - Domínio de produção: `message.vellute.online`, apontado para o projeto `vellute-messaging`.
 - O DNS do apex `vellute.online` é externo, hospedado no GoDaddy
   (`ns27.domaincontrol.com` / `ns28.domaincontrol.com`). A Vercel não gerencia a zona.
-- Registro necessário:
+- Registro configurado (2026-12-07):
 
 | Tipo | Nome | Valor | TTL |
 | --- | --- | --- | --- |
@@ -163,8 +163,9 @@ export const dynamic = 'force-dynamic'
 - Deployment Protection: `all_except_custom_domains`. O domínio próprio é público — requisito
   para a Meta abrir termos, privacidade e exclusão de dados — e as URLs `*.vercel.app`
   permanecem protegidas.
-- Enquanto o `CNAME` não existir, `message.vellute.online` não resolve e as páginas legais não
-  podem ser validadas pelo revisor da Meta.
+- Estado verificado: `message.vellute.online` resolve, HTTP responde `308` para HTTPS e as três
+  páginas retornam `200`. O certificado Let's Encrypt é emitido e renovado automaticamente pela
+  Vercel.
 
 ## 5. Neon + Prisma
 
@@ -421,7 +422,7 @@ incluir preço fixo na documentação para não envelhecer.
 - [ ] Projeto Vercel `vellute-messaging` em `iad1`.
 - [ ] Projeto Neon `vellute-messaging` em `aws-us-east-1`, branch `main`.
 - [ ] `DATABASE_URL` (pooled) e `DIRECT_URL` (direct) configuradas.
-- [ ] `CNAME message -> cname.vercel-dns.com` no GoDaddy e `message.vellute.online` resolvendo
+- [x] `CNAME message -> cname.vercel-dns.com` no GoDaddy e `message.vellute.online` resolvendo
       com HTTPS público.
 - [ ] `PLATFORM_KEY_ID`, `PLATFORM_SECRET`, `META_APP_SECRET`, `META_VERIFY_TOKEN`,
       `META_CONFIG_ID`, `ENCRYPTION_MASTER_KEY`, `CRON_SECRET` configurados por ambiente.

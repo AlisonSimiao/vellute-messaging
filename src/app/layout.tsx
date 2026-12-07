@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
+import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "vellute-messaging",
+  title: "Vellute Messaging",
   description: "API de mensagens transacionais via WhatsApp",
 };
 

@@ -6,7 +6,8 @@ Plataforma independente de mensagens transacionais via **WhatsApp Business Platf
 > **Status: fase 3 em andamento.** Webhook da Meta ativo em `message.vellute.online`; conexões de
 > WhatsApp e contatos são persistidos, e mensagens recebidas atualizam opt-in/opt-out. Envio
 > assíncrono, templates, fila e Embedded Signup ainda não existem. A produção roda no plano Hobby
-> (uso comercial proibido) e ainda aponta para o banco de desenvolvimento: separar antes do piloto.
+> (uso comercial proibido) e usa um banco Neon separado (`vellute_messaging_prod`), no mesmo
+> projeto/endpoint do dev; falta isolar em projeto Neon dedicado antes do piloto.
 
 ## Stack
 

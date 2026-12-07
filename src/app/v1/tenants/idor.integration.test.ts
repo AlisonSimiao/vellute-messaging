@@ -1,11 +1,12 @@
 import "dotenv/config";
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { POST as createOrganization } from "@/app/v1/admin/organizations/route";
 import { getPrisma } from "@/core/infrastructure/db/prisma";
 import { createHmacSignature } from "@/core/shared/security/hmac";
 import { sealSecret } from "@/core/shared/security/secret-box";
 import { GET as getTenant, PATCH as patchTenant } from "./[tenantId]/route";
-import { GET as listTenants } from "./route";
+import { GET as listTenants, POST as upsertTenant } from "./route";
 
 const canRunAgainstDatabase =
   process.env.RUN_DB_TESTS === "1" &&
@@ -17,7 +18,14 @@ const canRunAgainstDatabase =
 
 const databaseSuite = canRunAgainstDatabase ? describe : describe.skip;
 
-databaseSuite("tenant IDOR isolation (integration)", () => {
+interface SignedRequestOptions {
+  body?: unknown;
+  signedBody?: unknown;
+  idempotencyKey?: string;
+  timestampOffsetSeconds?: number;
+}
+
+databaseSuite("tenant API integration", () => {
   let prisma!: ReturnType<typeof getPrisma>;
   const suffix = randomUUID();
 
@@ -29,23 +37,35 @@ databaseSuite("tenant IDOR isolation (integration)", () => {
   let secret: string;
 
   function signedRequest(
-    method: "GET" | "PATCH",
+    method: "GET" | "POST" | "PATCH",
     path: string,
-    bodyValue?: unknown,
+    options: SignedRequestOptions = {},
   ): Request {
+    const bodyValue = options.body;
+    const signedValue =
+      "signedBody" in options ? options.signedBody : bodyValue;
+
     const body =
       bodyValue === undefined
         ? new Uint8Array()
         : new TextEncoder().encode(JSON.stringify(bodyValue));
-    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signedBody =
+      signedValue === undefined
+        ? new Uint8Array()
+        : new TextEncoder().encode(JSON.stringify(signedValue));
+
+    const timestamp = String(
+      Math.floor(Date.now() / 1000) + (options.timestampOffsetSeconds ?? 0),
+    );
     const nonce = randomUUID();
+    const idempotencyKey = options.idempotencyKey ?? null;
     const signature = createHmacSignature(secret, {
       method,
       pathWithQuery: path,
       timestamp,
       nonce,
-      idempotencyKey: null,
-      body,
+      idempotencyKey,
+      body: signedBody,
     });
 
     const headers: Record<string, string> = {
@@ -58,6 +78,9 @@ databaseSuite("tenant IDOR isolation (integration)", () => {
     if (bodyValue !== undefined) {
       headers["content-type"] = "application/json";
     }
+    if (idempotencyKey) {
+      headers["Idempotency-Key"] = idempotencyKey;
+    }
 
     return new Request(`https://messaging.test${path}`, {
       method,
@@ -67,6 +90,9 @@ databaseSuite("tenant IDOR isolation (integration)", () => {
   }
 
   beforeAll(async () => {
+    process.env.PLATFORM_KEY_ID ??= "platform_test";
+    process.env.PLATFORM_SECRET ??= "platform_test_secret";
+
     prisma = getPrisma();
 
     const organizationA = await prisma.organization.create({
@@ -107,7 +133,7 @@ databaseSuite("tenant IDOR isolation (integration)", () => {
         keyId,
         secretCiphertext: new Uint8Array(sealed.ciphertext),
         secretKeyId: sealed.keyId,
-        label: "IDOR test credential",
+        label: "Integration test credential",
       },
     });
   }, 30_000);
@@ -149,7 +175,10 @@ databaseSuite("tenant IDOR isolation (integration)", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ id: tenantAId, name: "Tenant A" });
+    expect(await response.json()).toMatchObject({
+      id: tenantAId,
+      name: "Tenant A",
+    });
   });
 
   it("returns 404 when organization A reads a tenant from organization B", async () => {
@@ -164,7 +193,7 @@ databaseSuite("tenant IDOR isolation (integration)", () => {
   it("does not update a tenant from another organization", async () => {
     const response = await patchTenant(
       signedRequest("PATCH", `/v1/tenants/${tenantBId}`, {
-        name: "Compromised",
+        body: { name: "Compromised" },
       }),
       { params: Promise.resolve({ tenantId: tenantBId }) },
     );
@@ -190,5 +219,81 @@ databaseSuite("tenant IDOR isolation (integration)", () => {
 
     expect(ids).toContain(tenantAId);
     expect(ids).not.toContain(tenantBId);
+  });
+
+  it("upserts a tenant by externalId without changing its id", async () => {
+    const externalId = `idor-upsert-${suffix}`;
+
+    const created = await upsertTenant(
+      signedRequest("POST", "/v1/tenants", {
+        body: { externalId, name: "Upserted Tenant" },
+        idempotencyKey: `upsert-first-${suffix}`,
+      }),
+    );
+    expect(created.status).toBe(201);
+    const createdTenant = (await created.json()) as { id: string };
+
+    const updated = await upsertTenant(
+      signedRequest("POST", "/v1/tenants", {
+        body: { externalId, name: "Upserted Tenant Renamed" },
+        idempotencyKey: `upsert-second-${suffix}`,
+      }),
+    );
+    expect(updated.status).toBe(200);
+    const updatedTenant = (await updated.json()) as {
+      id: string;
+      name: string;
+    };
+
+    expect(updatedTenant.id).toBe(createdTenant.id);
+    expect(updatedTenant.name).toBe("Upserted Tenant Renamed");
+  });
+
+  it("rejects a request without a signature", async () => {
+    const response = await getTenant(
+      new Request(`https://messaging.test/v1/tenants/${tenantAId}`),
+      { params: Promise.resolve({ tenantId: tenantAId }) },
+    );
+
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects a stale timestamp", async () => {
+    const response = await getTenant(
+      signedRequest("GET", `/v1/tenants/${tenantAId}`, {
+        timestampOffsetSeconds: -400,
+      }),
+      { params: Promise.resolve({ tenantId: tenantAId }) },
+    );
+
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects a request whose body was altered after signing", async () => {
+    const response = await patchTenant(
+      signedRequest("PATCH", `/v1/tenants/${tenantAId}`, {
+        body: { name: "Tampered" },
+        signedBody: { name: "Signed" },
+      }),
+      { params: Promise.resolve({ tenantId: tenantAId }) },
+    );
+
+    expect(response.status).toBe(401);
+
+    const tenantA = await prisma.tenant.findUniqueOrThrow({
+      where: { id: tenantAId },
+    });
+    expect(tenantA.name).toBe("Tenant A");
+  });
+
+  it("does not let an organization credential call the admin API", async () => {
+    const response = await createOrganization(
+      signedRequest("POST", "/v1/admin/organizations", {
+        body: { externalId: `idor-admin-${suffix}`, name: "Not Allowed" },
+        idempotencyKey: `admin-attempt-${suffix}`,
+      }),
+    );
+
+    expect(response.status).toBe(401);
   });
 });

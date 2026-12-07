@@ -22,7 +22,10 @@ function replay(
   keyId: string,
 ): Response {
   const body = JSON.parse(openSecret(ciphertext, keyId)) as unknown;
-  return Response.json(body, { status });
+  return Response.json(body, {
+    status,
+    headers: { "Idempotency-Replayed": "true" },
+  });
 }
 
 function isIdempotencyConflict(error: unknown): boolean {

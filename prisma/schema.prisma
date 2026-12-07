@@ -51,6 +51,28 @@ enum OptInSource {
   MANUAL
 }
 
+enum MessageStatus {
+  QUEUED
+  DISPATCHING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  CANCELED
+  UNKNOWN
+}
+
+enum MessageType {
+  TEMPLATE
+}
+
+enum MessageAttemptOutcome {
+  SUCCESS
+  TRANSIENT_ERROR
+  PERMANENT_ERROR
+  UNKNOWN
+}
+
 model Organization {
   id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   externalId      String             @unique
@@ -79,6 +101,7 @@ model Tenant {
 
   connections WhatsAppConnection[]
   contacts    Contact[]
+  messages    Message[]
 
   @@unique([organizationId, externalId])
   @@index([organizationId, status])
@@ -152,6 +175,7 @@ model WhatsAppConnection {
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
   tenant                Tenant           @relation(fields: [tenantId], references: [id])
+  messages              Message[]
 
   @@unique([tenantId, phoneNumberId])
   @@index([phoneNumberId])
@@ -192,4 +216,57 @@ model WebhookEvent {
 
   @@index([status, receivedAt])
   @@map("webhook_events")
+}
+
+model Message {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId           String        @db.Uuid
+  connectionId       String        @db.Uuid
+  to                 String
+  type               MessageType   @default(TEMPLATE)
+  templateName       String?
+  templateLanguage   String?
+  payload            Json
+  metadata           Json?
+  status             MessageStatus @default(QUEUED)
+  wamid              String?
+  providerErrorCode  String?
+  providerErrorTitle String?
+  queuedAt           DateTime      @default(now())
+  sentAt             DateTime?
+  deliveredAt        DateTime?
+  readAt             DateTime?
+  failedAt           DateTime?
+  canceledAt         DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  tenant             Tenant        @relation(fields: [tenantId], references: [id])
+  connection         WhatsAppConnection @relation(fields: [connectionId], references: [id])
+  attempts           MessageAttempt[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, status, createdAt])
+  @@index([connectionId, createdAt])
+  @@index([wamid])
+  @@map("messages")
+}
+
+model MessageAttempt {
+  id              String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  messageId       String                @db.Uuid
+  attemptNumber   Int
+  outcome         MessageAttemptOutcome
+  httpStatus      Int?
+  providerCode    String?
+  providerTitle   String?
+  providerMessage String?
+  requestId       String?
+  startedAt       DateTime              @default(now())
+  finishedAt      DateTime?
+  durationMs      Int?
+  message         Message               @relation(fields: [messageId], references: [id])
+
+  @@unique([messageId, attemptNumber])
+  @@index([messageId, startedAt])
+  @@map("message_attempts")
 }

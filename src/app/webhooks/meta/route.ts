@@ -24,14 +24,27 @@ export async function GET(request: Request): Promise<Response> {
   const mode = url.searchParams.get("hub.mode");
   const token = url.searchParams.get("hub.verify_token");
   const challenge = url.searchParams.get("hub.challenge");
+  const tokenMatches = isMetaChallengeValid(token, verifyToken);
+  const userAgent = request.headers.get("user-agent");
 
-  if (
-    mode !== "subscribe" ||
-    !challenge ||
-    !isMetaChallengeValid(token, verifyToken)
-  ) {
+  if (mode !== "subscribe" || !challenge || !tokenMatches) {
+    logger.info(
+      {
+        mode,
+        verifyTokenPresent: Boolean(token),
+        verifyTokenLength: token?.length ?? 0,
+        verifyTokenMatches: tokenMatches,
+        challengePresent: Boolean(challenge),
+        userAgent,
+        path: url.pathname,
+      },
+      "meta webhook verification rejected",
+    );
+
     return problem(403, "forbidden", "Webhook verification failed");
   }
+
+  logger.info({ userAgent, path: url.pathname }, "meta webhook verified");
 
   return new Response(challenge, {
     status: 200,

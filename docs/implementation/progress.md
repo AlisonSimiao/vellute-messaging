@@ -1,8 +1,8 @@
 # Progresso e decisões — vellute-messaging
 
 **Última atualização:** 2026-12-06
-**Versão:** 0.13 (Fase 2 validada; migração de rate limit pendente por permissão no Neon)
-**Fase atual:** Fase 2 — autenticação, organização e tenants
+**Versão:** 0.14 (Fase 2 concluída e aplicada no Neon)
+**Fase atual:** Fase 2 concluída; Fase 3 bloqueada por App Review/config_id da Meta
 **Ambiente de produção:** inexistente
 
 ## 1. Status por área
@@ -17,7 +17,7 @@
 | Cobrança pré-paga | ⚪ pós-MVP | modelo definido (ADR-0016); implementação fora do MVP |
 | Infraestrutura | 🟡 parcial | Neon de desenvolvimento em `aws-us-east-1`; projeto Vercel ligado ao GitHub para `iad1`; produção ainda não configurada |
 | Roadmap | 🟡 proposto | 10 semanas, 1–2 devs |
-| Implementação | 🟡 Fase 2 | HMAC, provisionamento de organização/credenciais, isolamento, idempotência e rate limit; faltam Sentry/log drain, migração aplicada no Neon e integração WhatsApp |
+| Implementação | ✅ Fase 2 | HMAC, provisionamento de organização/credenciais, isolamento, idempotência e rate limit aplicados no Neon; Fase 3 bloqueada por App Review/config_id |
 | Recursos Vercel/Neon | 🟡 parcial | Banco de desenvolvimento próprio em `aws-us-east-1` e database separado `vellute_messaging_dev` no projeto Vellute em `aws-sa-east-1`; preview Vercel protegido por SSO, sem variáveis de aplicação |
 
 ### 1.1 Status das fases
@@ -26,7 +26,7 @@
 | --- | --- | --- | --- |
 | Fase 0 — desbloqueios Meta | ⚪ não iniciada | decisão de modelo `DIRECT` | Business Verification, App Review, `config_id`, política/termos públicos |
 | Fase 1 — fundação | 🟡 publicada com lacunas | repositório, Next.js 16/TS, Prisma + Neon dev, health check com banco, pino, preview Vercel em `iad1`, testes/lint/typecheck | CI (`.github`), Sentry/log drain, branch Neon por preview, aprovação formal dos ADRs |
-| Fase 2 — organizações e API base | 🟡 implementada, aguardando aplicação no Neon | HMAC de plataforma/organização, provisionamento de organização, credenciais e revogação, upsert/listagem/consulta de tenants, idempotência, isolamento por organização, `problem+json`, rate limit por organização/tenant/plataforma, testes de aceite e de IDOR | aplicar a migração no Neon e rodar `npm run test:db` contra ele |
+| Fase 2 — organizações e API base | ✅ concluída | HMAC de plataforma/organização, provisionamento de organização, credenciais e revogação, upsert/listagem/consulta de tenants, idempotência, isolamento por organização, `problem+json`, rate limit por organização/tenant/plataforma, testes de aceite e de IDOR, migrações aplicadas no Neon | — |
 | Fase 3+ | ⚪ não iniciada | — | conexão WhatsApp, templates, envio assíncrono, status, entrega de eventos |
 
 > Nenhum recurso de produção foi criado. O banco de desenvolvimento não deve ser promovido a
@@ -154,11 +154,12 @@
 - Região é fixada na criação do projeto e não pode ser alterada.
 - Prisma funciona com `DATABASE_URL` pooled + `DIRECT_URL` para migrações.
 - Projeto de desenvolvimento `vellute-messaging` criado em `aws-us-east-1`, PostgreSQL 17,
-  branch `main`, banco `vellute_messaging`; as migrações inicial e de idempotência foram aplicadas.
-- O role de aplicação `vellute_messaging_app` tem read/write no schema `public`, mas **não** tem
-  `CREATE`; o schema pertence a `pg_database_owner` e as migrações anteriores foram aplicadas
-  pelo `vellute_messaging_owner`. `DIRECT_URL` deve usar o owner/migrador. Nenhuma URL/senha foi
-  registrada no repositório ou nesta documentação.
+  branch `main`, banco `vellute_messaging`; as três migrações (inicial, idempotência e rate limit)
+  estão aplicadas e o schema está atualizado.
+- `DATABASE_URL` usa `vellute_messaging_app` (pooled, runtime, sem DDL) e `DIRECT_URL` usa
+  `vellute_messaging_owner` (direto, migrações). O role de aplicação tem read/write no schema
+  `public`, mas **não** tem `CREATE`; o schema pertence a `pg_database_owner`. Nenhuma URL/senha
+  foi registrada no repositório ou nesta documentação.
 - A pedido do usuário, foi criado também o database `vellute_messaging_dev` no branch `production`
   do projeto Neon existente `Vellute` (`aws-sa-east-1`). As mesmas migrações estão aplicadas e o
   role `vellute_messaging_app` tem read/write apenas no schema `public`. Esse database é separado
@@ -178,21 +179,19 @@
 | Sem endpoint de webhook do consumidor | D12 não demonstrável | definir no piloto |
 | Vercel Hobby | uso comercial não permitido pelos termos do plano | migrar a equipe para plano pago antes de produção |
 | Vercel sem domínio/secrets/deployment | API não está publicamente disponível | usuário configura secrets no painel e define domínio após migrar o plano |
-| Migração de rate limit pendente no Neon | `DIRECT_URL` aponta para `vellute_messaging_app`, que tem `USAGE` mas não `CREATE` em `public`; o deploy falhou com P3018/42501 e a migração foi marcada como rolled back | configurar `DIRECT_URL` com o owner/migrador (`vellute_messaging_owner`) e rodar `prisma migrate deploy`; depois `npm run test:db` |
 | Chave-mestra sem keyring | rotação de chaves antigas não suportada | implementar keyring antes de operar com segredos persistidos |
 | Integração Meta ausente | não envia nem recebe mensagens WhatsApp | concluir App Review e fases de conexão/mensagens |
 
 ## 7. Próximas ações (ordem)
 
 1. Fechar as lacunas da Fase 1: pipeline de CI (lint, typecheck, testes, build), Sentry/log drain e branch Neon por preview.
-2. Configurar `DIRECT_URL` com o role owner/migrador e aplicar a migração `202612062200_rate_limit` no Neon; depois rodar `npm run test:db`.
-3. Revisar a implementação de auth/idempotência e ampliar os testes de integração.
-4. Atualizar OpenAPI conforme as rotas implementadas e manter as demais operações marcadas como alvo.
-5. Provisionar Neon e secrets isolados para produção; nunca usar o banco de desenvolvimento como produção.
-6. Configurar plano/domínio/proteção da Vercel adequados ao acesso público e validar deployment.
-7. Implementar rotação de chaves e observabilidade antes de armazenar credenciais reais.
-8. Iniciar integração Meta somente após Business Verification, App Review e número de teste.
-9. Definir endpoint e segredo de webhook do consumidor para o piloto.
+2. Revisar a implementação de auth/idempotência e ampliar os testes de integração.
+3. Atualizar OpenAPI conforme as rotas implementadas e manter as demais operações marcadas como alvo.
+4. Provisionar Neon e secrets isolados para produção; nunca usar o banco de desenvolvimento como produção.
+5. Configurar plano/domínio/proteção da Vercel adequados ao acesso público e validar deployment.
+6. Implementar rotação de chaves e observabilidade antes de armazenar credenciais reais.
+7. Iniciar integração Meta somente após Business Verification, App Review e número de teste.
+8. Definir endpoint e segredo de webhook do consumidor para o piloto.
 
 ## 8. Changelog
 
@@ -211,3 +210,4 @@
 | 2026-12-06 | Revisão 0.11: passagem de consistência pós-Fase 1 e durante a Fase 2. Link checker sem links quebrados; OpenAPI 0.6.0 válido no Redocly; testes, lint e typecheck verdes. Registrado o que a Fase 1 deixou pendente (CI, Sentry/log drain, branch Neon por preview) e removido critério de aceite de recarga de créditos, herdado do pré-pago fora do MVP. Nenhum recurso provisionado ou alterado. |
 | 2026-12-06 | Revisão 0.12: Fase 2 implementada. Rate limit de janela fixa por organização/tenant/plataforma com contador atômico no Postgres, resposta `429` com `Retry-After`/`RateLimit-*` e falha aberta; teste unitário do limitador; testes de integração cobrindo IDOR cross-organization/cross-tenant, upsert idempotente, assinatura ausente, timestamp velho, corpo adulterado e credencial de organização em rota admin (`npm run test:db`); OpenAPI 0.7.0 com `429` nas rotas implementadas. As três migrações foram aplicadas e os 26 testes passaram em um Postgres 16 efêmero via Docker. O Neon de desenvolvimento estava inacessível (P1001), então a migração ainda não foi aplicada lá. Nenhum recurso de produção foi criado. |
 | 2026-12-06 | Revisão 0.13: `prisma migrate deploy` falhou no Neon com P3018/42501 (`permission denied for schema public`) porque `DATABASE_URL` e `DIRECT_URL` usam `vellute_messaging_app`, que não tem `CREATE`. A tabela `rate_limit_counters` não foi criada; a migração foi marcada como rolled back e o estado ficou limpo. Documentado que `DIRECT_URL` deve usar o owner/migrador. Nenhum recurso de produção foi criado. |
+| 2026-12-06 | Revisão 0.14: corrigidas as connection strings (`DATABASE_URL` com `vellute_messaging_app` pooled; `DIRECT_URL` com `vellute_messaging_owner` direto), migração `202612062200_rate_limit` aplicada e schema atualizado. O role de aplicação tem DML em `rate_limit_counters`. `npm run test:db` passou com 26 testes contra o Neon. Fase 2 concluída. Nenhum recurso de produção foi criado. |

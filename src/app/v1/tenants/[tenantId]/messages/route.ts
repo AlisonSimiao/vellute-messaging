@@ -1,4 +1,3 @@
-import { after } from "next/server";
 import { z } from "zod";
 import { executeIdempotently } from "@/core/application/idempotency/execute-idempotently";
 import {
@@ -98,13 +97,12 @@ export async function POST(
           metadata: parsed.data.metadata as Record<string, unknown> | undefined,
         }, transaction);
 
-        after(() => {
-          void dispatchQueuedMessage(message.id).catch((error) => {
-            logger.error(
-              { errorName: error instanceof Error ? error.name : "UnknownError", messageId: message.id },
-              "background dispatch failed",
-            );
-          });
+        // MVP: dispatch inline (sem Vercel Queues ainda). Garante execução confiável.
+        await dispatchQueuedMessage(message.id).catch((error) => {
+          logger.error(
+            { errorName: error instanceof Error ? error.name : "UnknownError", messageId: message.id },
+            "message dispatch failed",
+          );
         });
 
         return {

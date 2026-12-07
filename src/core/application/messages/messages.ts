@@ -131,7 +131,13 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
       },
     },
   });
-  if (!message) return;
+  if (!message) {
+    await prisma.message.updateMany({
+      where: { id: messageId, status: "DISPATCHING" },
+      data: { status: "FAILED", failedAt: new Date(), providerErrorCode: "dispatch_error", providerErrorTitle: "Mensagem não encontrada no dispatch" },
+    });
+    return;
+  }
 
   const startedAt = new Date();
   const attemptNumber =

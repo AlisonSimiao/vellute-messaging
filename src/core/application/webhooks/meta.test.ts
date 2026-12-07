@@ -6,6 +6,7 @@ import {
   isValidMetaSignature,
   metaWebhookEnvelopeSchema,
   normalizeMetaPayload,
+  toE164,
 } from "./meta";
 
 const messageEnvelope = {
@@ -60,6 +61,8 @@ describe("meta webhook normalization", () => {
     const serialized = JSON.stringify(events[0].payload);
 
     expect(events[0].ignored).toBe(false);
+    expect(events[0].kind).toBe("message");
+    expect(events[0].senderE164).toBe("+5511999999999");
     expect(events[0].payload).toMatchObject({
       kind: "message",
       phoneNumberId: "phone-1",
@@ -138,6 +141,7 @@ describe("meta webhook normalization", () => {
       kind: "status",
       status: { id: "wamid.1", status: "failed", errorCode: 131026 },
     });
+    expect(events[0].kind).toBe("status");
     expect(serialized).not.toContain("5511999999999");
     expect(serialized).not.toContain("Message undeliverable");
   });
@@ -163,6 +167,15 @@ describe("meta webhook normalization", () => {
     expect(events).toHaveLength(1);
     expect(events[0].ignored).toBe(true);
     expect(JSON.stringify(events[0].payload)).not.toContain("5511999999999");
+  });
+});
+
+describe("phone normalization", () => {
+  it("normalizes Meta identifiers to E.164", () => {
+    expect(toE164("5511999999999")).toBe("+5511999999999");
+    expect(toE164("+55 11 99999-9999")).toBe("+5511999999999");
+    expect(toE164("abc")).toBeUndefined();
+    expect(toE164("")).toBeUndefined();
   });
 });
 

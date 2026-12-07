@@ -6,6 +6,7 @@ import {
   metaWebhookEnvelopeSchema,
   normalizeMetaPayload,
 } from "@/core/application/webhooks/meta";
+import { applyMetaEvent } from "@/core/application/webhooks/inbound";
 import { getPrisma } from "@/core/infrastructure/db/prisma";
 import { logger } from "@/core/infrastructure/logging/logger";
 import { problem } from "@/core/shared/http/problem";
@@ -90,11 +91,13 @@ export async function POST(request: Request): Promise<Response> {
 
   const events = normalizeMetaPayload(parsed.data);
   if (events.length === 0) {
-    return Response.json({ received: 0, inserted: 0 });
+    return Response.json({ received: 0, inserted: 0, processed: 0 });
   }
 
+  const prisma = getPrisma();
+
   try {
-    const result = await getPrisma().webhookEvent.createMany({
+    const result = await prisma.webhookEvent.createMany({
       data: events.map((event) => ({
         provider: "META",
         dedupeKey: event.dedupeKey,
@@ -106,12 +109,18 @@ export async function POST(request: Request): Promise<Response> {
       skipDuplicates: true,
     });
 
+    const processed = await applyPendingEvents(prisma, events);
+
     logger.info(
-      { events: events.length, inserted: result.count },
+      { events: events.length, inserted: result.count, processed },
       "meta webhook received",
     );
 
-    return Response.json({ received: events.length, inserted: result.count });
+    return Response.json({
+      received: events.length,
+      inserted: result.count,
+      processed,
+    });
   } catch (error) {
     logger.error(
       { errorName: error instanceof Error ? error.name : "UnknownError" },
@@ -119,4 +128,65 @@ export async function POST(request: Request): Promise<Response> {
     );
     return problem(503, "service_unavailable", "Service is unavailable");
   }
+}
+
+async function applyPendingEvents(
+  prisma: ReturnType<typeof getPrisma>,
+  events: ReturnType<typeof normalizeMetaPayload>,
+): Promise<number> {
+  const pending = await prisma.webhookEvent.findMany({
+    where: {
+      dedupeKey: { in: events.map((event) => event.dedupeKey) },
+      status: "RECEIVED",
+    },
+    select: { id: true, dedupeKey: true },
+  });
+
+  if (pending.length === 0) return 0;
+
+  const byKey = new Map(events.map((event) => [event.dedupeKey, event]));
+  let processed = 0;
+
+  for (const row of pending) {
+    const event = byKey.get(row.dedupeKey);
+    if (!event) continue;
+
+    try {
+      const outcome = await applyMetaEvent(prisma, event);
+      if (!outcome) continue;
+
+      await prisma.webhookEvent.update({
+        where: { id: row.id },
+        data: {
+          status: outcome.status,
+          processedAt: new Date(),
+          attempts: { increment: 1 },
+          ...(outcome.error ? { lastError: outcome.error } : {}),
+        },
+      });
+
+      if (outcome.status === "PROCESSED") processed += 1;
+    } catch (error) {
+      logger.error(
+        {
+          errorName: error instanceof Error ? error.name : "UnknownError",
+          webhookEventId: row.id,
+        },
+        "meta webhook processing failed",
+      );
+
+      await prisma.webhookEvent
+        .update({
+          where: { id: row.id },
+          data: {
+            status: "FAILED",
+            attempts: { increment: 1 },
+            lastError: "processing_failed",
+          },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  return processed;
 }

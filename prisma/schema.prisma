@@ -31,6 +31,26 @@ enum WebhookEventStatus {
   IGNORED
 }
 
+enum ConnectionStatus {
+  PENDING
+  CONNECTED
+  RESTRICTED
+  DISCONNECTED
+  ERROR
+}
+
+enum OptInStatus {
+  OPTED_IN
+  OPTED_OUT
+  UNKNOWN
+}
+
+enum OptInSource {
+  CONSUMER_ASSERTED
+  WHATSAPP_REPLY
+  MANUAL
+}
+
 model Organization {
   id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   externalId      String             @unique
@@ -56,6 +76,9 @@ model Tenant {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id])
+
+  connections WhatsAppConnection[]
+  contacts    Contact[]
 
   @@unique([organizationId, externalId])
   @@index([organizationId, status])
@@ -105,6 +128,53 @@ model RateLimitCounter {
   @@id([key, windowStart])
   @@index([expiresAt])
   @@map("rate_limit_counters")
+}
+
+model WhatsAppConnection {
+  id                    String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId              String           @db.Uuid
+  wabaId                String
+  phoneNumberId         String
+  businessId            String?
+  displayPhoneNumber    String
+  verifiedName          String?
+  status                ConnectionStatus @default(PENDING)
+  accessTokenCiphertext Bytes
+  accessTokenKeyId      String
+  tokenExpiresAt        DateTime?
+  registeredAt          DateTime?
+  qualityRating         String?
+  messagingLimit        String?
+  lastSyncedAt          DateTime?
+  lastErrorCode         String?
+  lastErrorTitle        String?
+  disconnectedAt        DateTime?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  tenant                Tenant           @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, phoneNumberId])
+  @@index([phoneNumberId])
+  @@index([tenantId, status])
+  @@map("whatsapp_connections")
+}
+
+model Contact {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String      @db.Uuid
+  phoneE164     String
+  optInStatus   OptInStatus @default(UNKNOWN)
+  optInSource   OptInSource?
+  optInAt       DateTime?
+  optOutAt      DateTime?
+  lastInboundAt DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  tenant        Tenant      @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, phoneE164])
+  @@index([tenantId, optInStatus])
+  @@map("contacts")
 }
 
 model WebhookEvent {

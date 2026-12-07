@@ -42,6 +42,15 @@ export type NormalizedMetaEvent = {
   objectType: string;
   payload: Record<string, unknown>;
   ignored: boolean;
+  kind: "message" | "status" | "other";
+  phoneNumberId?: string;
+  classification?: InboundClassification;
+  /**
+   * Sender in E.164, kept in memory for opt-in/opt-out handling only.
+   * Never persisted in the webhook payload (ADR-0015).
+   */
+  senderE164?: string;
+  occurredAt?: Date;
 };
 
 const OPT_OUT_KEYWORDS = new Set(["STOP", "SAIR", "PARAR", "CANCELAR"]);
@@ -99,6 +108,17 @@ function asString(value: unknown): string | undefined {
 
 function dedupe(parts: string[]): string {
   return createHash("sha256").update(parts.join("\u0000")).digest("hex");
+}
+
+export function toE164(value: string): string | undefined {
+  const digits = value.replace(/\D/g, "");
+  return digits.length > 0 ? `+${digits}` : undefined;
+}
+
+function occurredAt(value: unknown): Date | undefined {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return new Date(seconds * 1000);
 }
 
 function stableStringify(value: unknown): string {
@@ -203,10 +223,18 @@ export function normalizeMetaPayload(
           if (!id) continue;
 
           handled = true;
+          const sender = asString(item.from);
+          const occurred = occurredAt(item.timestamp);
+          const classification = classifyMessage(item);
           events.push({
             dedupeKey: dedupe([envelope.object, entry.id, field, "message", id]),
             objectType: envelope.object,
             ignored: false,
+            kind: "message",
+            ...(phone ? { phoneNumberId: phone } : {}),
+            classification,
+            ...(sender ? { senderE164: toE164(sender) } : {}),
+            ...(occurred ? { occurredAt: occurred } : {}),
             payload: {
               ...base,
               kind: "message",
@@ -215,7 +243,7 @@ export function normalizeMetaPayload(
                 id,
                 timestamp: asString(item.timestamp) ?? null,
                 type: asString(item.type) ?? null,
-                classification: classifyMessage(item),
+                classification,
               },
             },
           });
@@ -243,6 +271,8 @@ export function normalizeMetaPayload(
             ]),
             objectType: envelope.object,
             ignored: false,
+            kind: "status",
+            ...(phone ? { phoneNumberId: phone } : {}),
             payload: {
               ...base,
               kind: "status",
@@ -270,6 +300,8 @@ export function normalizeMetaPayload(
           ]),
           objectType: envelope.object,
           ignored: !KNOWN_FIELDS.has(field),
+          kind: "other",
+          ...(phone ? { phoneNumberId: phone } : {}),
           payload: {
             ...base,
             kind: "other",

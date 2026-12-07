@@ -3,11 +3,10 @@
 Plataforma independente de mensagens transacionais via **WhatsApp Business Platform
 (Meta Cloud API)**. O Vellute é o primeiro consumidor, não a fonte do modelo.
 
-> **Status: fase 2 em andamento.** API de administração, autenticação HMAC, isolamento de tenants
-> e idempotência estão implementados. Migrações aplicadas em bancos de desenvolvimento isolados
-> (`aws-us-east-1` e, a pedido do usuário, `aws-sa-east-1`). Vercel está no plano Hobby, sem
-> variáveis de aplicação; há um preview privado protegido por Vercel Auth, mas o health check fica
-> degradado até configurar as variáveis. Não é produção nem está pronto para clientes.
+> **Status: fase 3 em andamento.** Webhook da Meta ativo em `message.vellute.online`; conexões de
+> WhatsApp e contatos são persistidos, e mensagens recebidas atualizam opt-in/opt-out. Envio
+> assíncrono, templates, fila e Embedded Signup ainda não existem. A produção roda no plano Hobby
+> (uso comercial proibido) e ainda aponta para o banco de desenvolvimento: separar antes do piloto.
 
 ## Stack
 
@@ -32,13 +31,31 @@ npm run dev
 ```
 
 O health check da fundação está em `GET /v1/health`.
-As rotas implementadas atualmente estão em `/v1/organization`, `/v1/tenants` e
-`/v1/admin/organizations`; o restante do OpenAPI descreve o contrato-alvo e ainda não está
-implementado.
+As rotas implementadas atualmente estão em `/v1/organization`, `/v1/tenants`,
+`/v1/admin/organizations` e `/webhooks/meta`; o restante do OpenAPI descreve o contrato-alvo e
+ainda não está implementado.
 O Swagger UI está disponível em `/docs` e carrega a especificação de `docs/api/openapi.yaml`.
 Localmente, acesse `http://localhost:3000/docs` após iniciar `npm run dev`.
 Preview privado: [vellute-messaging](https://vellute-messaging-git-dev-preview-superalisons-projects.vercel.app)
 (`dev-preview`, SSO obrigatório; variáveis de ambiente configuradas).
+
+### Conexão manual (desenvolvimento)
+
+Enquanto o Embedded Signup depende de `config_id`, a conexão pode ser criada direto no banco.
+O token é cifrado com `ENCRYPTION_MASTER_KEY` antes de ser gravado.
+
+```bash
+# Sem CONNECTION_TOKEN, usa um token falso e a conexão fica PENDING.
+npm run connection:create
+
+# Com o token real da Meta, a conexão é gravada como CONNECTED (sem validar na Meta).
+CONNECTION_TOKEN="<token>" npm run connection:create
+```
+
+Padrões: organização `vellute`, tenant `clinica-demo`, número `1482997044900064` e WABA
+`1192580437055008`. Tudo pode ser sobrescrito por `ORG_EXTERNAL_ID`, `TENANT_EXTERNAL_ID`,
+`CONNECTION_PHONE_NUMBER_ID`, `CONNECTION_WABA_ID`, `CONNECTION_DISPLAY_PHONE`,
+`CONNECTION_VERIFIED_NAME` e `CONNECTION_STATUS`. O comando é idempotente.
 
 ```bash
 npm run lint

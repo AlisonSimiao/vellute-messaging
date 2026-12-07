@@ -3,11 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createMany: vi.fn(),
+  findMany: vi.fn(),
+  update: vi.fn(),
+  findConnection: vi.fn(),
+  contactUpsert: vi.fn(),
 }));
 
 vi.mock("@/core/infrastructure/db/prisma", () => ({
   getPrisma: () => ({
-    webhookEvent: { createMany: mocks.createMany },
+    webhookEvent: {
+      createMany: mocks.createMany,
+      findMany: mocks.findMany,
+      update: mocks.update,
+    },
+    whatsAppConnection: { findFirst: mocks.findConnection },
+    contact: { upsert: mocks.contactUpsert },
   }),
 }));
 
@@ -48,9 +58,37 @@ const messageBody = JSON.stringify({
   ],
 });
 
+const statusBody = JSON.stringify({
+  object: "whatsapp_business_account",
+  entry: [
+    {
+      id: "waba-1",
+      changes: [
+        {
+          field: "messages",
+          value: {
+            metadata: { phone_number_id: "phone-1" },
+            statuses: [
+              {
+                id: "wamid.out.1",
+                status: "delivered",
+                timestamp: "1796600100",
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ],
+});
+
 function signedRequest(
   body: string,
-  options: { signature?: string | null; secret?: string; headers?: Record<string, string> } = {},
+  options: {
+    signature?: string | null;
+    secret?: string;
+    headers?: Record<string, string>;
+  } = {},
 ): Request {
   const signature = createHmac("sha256", options.secret ?? appSecret)
     .update(body)
@@ -75,6 +113,18 @@ beforeEach(() => {
   process.env.META_APP_SECRET = appSecret;
   process.env.META_VERIFY_TOKEN = verifyToken;
   mocks.createMany.mockResolvedValue({ count: 1 });
+  mocks.findMany.mockImplementation(
+    (args: { where: { dedupeKey: { in: string[] } } }) =>
+      Promise.resolve(
+        args.where.dedupeKey.in.map((dedupeKey, index) => ({
+          id: `event-${index}`,
+          dedupeKey,
+        })),
+      ),
+  );
+  mocks.update.mockResolvedValue({});
+  mocks.findConnection.mockResolvedValue({ tenantId: "tenant-1" });
+  mocks.contactUpsert.mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -126,13 +176,14 @@ describe("GET /webhooks/meta", () => {
 });
 
 describe("POST /webhooks/meta", () => {
-  it("persists a sanitized inbound event", async () => {
+  it("persists a sanitized event and applies opt-out to the contact", async () => {
     const response = await POST(signedRequest(messageBody));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       received: 1,
       inserted: 1,
+      processed: 1,
     });
 
     const data = mocks.createMany.mock.calls[0][0].data as Array<{
@@ -151,10 +202,36 @@ describe("POST /webhooks/meta", () => {
     expect(serialized).not.toContain("5511999999999");
     expect(serialized).not.toContain("Ana");
     expect(serialized).not.toContain("CANCELAR");
+
+    expect(mocks.findConnection).toHaveBeenCalledWith({
+      where: { phoneNumberId: "phone-1" },
+      select: { tenantId: true },
+    });
+    expect(mocks.contactUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId_phoneE164: {
+            tenantId: "tenant-1",
+            phoneE164: "+5511999999999",
+          },
+        },
+        update: expect.objectContaining({
+          optInStatus: "OPTED_OUT",
+          optInSource: "WHATSAPP_REPLY",
+        }),
+      }),
+    );
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "event-0" },
+        data: expect.objectContaining({ status: "PROCESSED" }),
+      }),
+    );
   });
 
   it("returns 200 when the database reports a duplicate", async () => {
     mocks.createMany.mockResolvedValue({ count: 0 });
+    mocks.findMany.mockResolvedValue([]);
 
     const response = await POST(signedRequest(messageBody));
 
@@ -162,7 +239,36 @@ describe("POST /webhooks/meta", () => {
     await expect(response.json()).resolves.toEqual({
       received: 1,
       inserted: 0,
+      processed: 0,
     });
+    expect(mocks.contactUpsert).not.toHaveBeenCalled();
+  });
+
+  it("ignores an inbound message when no connection matches", async () => {
+    mocks.findConnection.mockResolvedValue(null);
+
+    const response = await POST(signedRequest(messageBody));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ processed: 0 });
+
+    expect(mocks.contactUpsert).not.toHaveBeenCalled();
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "IGNORED",
+          lastError: "connection_not_found",
+        }),
+      }),
+    );
+  });
+
+  it("keeps status events pending until the message model exists", async () => {
+    const response = await POST(signedRequest(statusBody));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ processed: 0 });
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 
   it("rejects a request with an invalid signature without persisting", async () => {
@@ -214,5 +320,18 @@ describe("POST /webhooks/meta", () => {
     const response = await POST(signedRequest(messageBody));
 
     expect(response.status).toBe(503);
+  });
+
+  it("marks the event as failed when processing throws but still acks", async () => {
+    mocks.contactUpsert.mockRejectedValueOnce(new Error("write failed"));
+
+    const response = await POST(signedRequest(messageBody));
+
+    expect(response.status).toBe(200);
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
   });
 });

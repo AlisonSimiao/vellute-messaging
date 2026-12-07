@@ -147,6 +147,25 @@ export const dynamic = 'force-dynamic'
 - Testes de webhook usam payload assinado com o app secret de teste.
 - Branches Neon efêmeras são removidas ao fechar o PR (política de retenção da integração).
 
+### 4.4 Domínio público e DNS
+
+- Domínio de produção: `message.vellute.online`, apontado para o projeto `vellute-messaging`.
+- O DNS do apex `vellute.online` é externo, hospedado no GoDaddy
+  (`ns27.domaincontrol.com` / `ns28.domaincontrol.com`). A Vercel não gerencia a zona.
+- Registro necessário:
+
+| Tipo | Nome | Valor | TTL |
+| --- | --- | --- | --- |
+| `CNAME` | `message` | `cname.vercel-dns.com` | padrão |
+
+- O apex `vellute.online` pertence ao produto Vellute (outro projeto Vercel). Não usar o apex
+  nem `www` para o Messaging.
+- Deployment Protection: `all_except_custom_domains`. O domínio próprio é público — requisito
+  para a Meta abrir termos, privacidade e exclusão de dados — e as URLs `*.vercel.app`
+  permanecem protegidas.
+- Enquanto o `CNAME` não existir, `message.vellute.online` não resolve e as páginas legais não
+  podem ser validadas pelo revisor da Meta.
+
 ## 5. Neon + Prisma
 
 ### 5.1 Provisionamento
@@ -402,6 +421,8 @@ incluir preço fixo na documentação para não envelhecer.
 - [ ] Projeto Vercel `vellute-messaging` em `iad1`.
 - [ ] Projeto Neon `vellute-messaging` em `aws-us-east-1`, branch `main`.
 - [ ] `DATABASE_URL` (pooled) e `DIRECT_URL` (direct) configuradas.
+- [ ] `CNAME message -> cname.vercel-dns.com` no GoDaddy e `message.vellute.online` resolvendo
+      com HTTPS público.
 - [ ] `PLATFORM_KEY_ID`, `PLATFORM_SECRET`, `META_APP_SECRET`, `META_VERIFY_TOKEN`,
       `META_CONFIG_ID`, `ENCRYPTION_MASTER_KEY`, `CRON_SECRET` configurados por ambiente.
 - [ ] App Meta de teste com webhook apontando para o domínio de produção.

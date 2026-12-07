@@ -348,6 +348,31 @@ GET /v1/tenants/8f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f/contacts/%2B5511999999999
 
 Envio seguinte → `422 recipient_opted_out`.
 
+## 12. Rate limit
+
+Ao exceder o limite da organização, do tenant ou da plataforma:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 17
+RateLimit-Limit: 120
+RateLimit-Remaining: 0
+RateLimit-Reset: 17
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Rate limit exceeded",
+  "status": 429,
+  "code": "rate_limited"
+}
+```
+
+O cliente deve aguardar `Retry-After` segundos. Limites padrão: 120 req/min por organização,
+60 req/min por tenant e 60 req/min por plataforma; podem ser ajustados por variável de ambiente.
+
 ## 12. Agendar
 
 ```http

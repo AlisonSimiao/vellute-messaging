@@ -1,4 +1,5 @@
 import { authorizePlatform } from "@/core/application/security/auth";
+import { enforcePlatformRateLimit } from "@/core/application/rate-limit/rate-limit";
 import { executeIdempotently } from "@/core/application/idempotency/execute-idempotently";
 import { problem } from "@/core/shared/http/problem";
 import {
@@ -19,6 +20,9 @@ export async function POST(
 
   const authResponse = authorizePlatform(request, bodyResult.body);
   if (authResponse) return authResponse;
+
+  const rateLimit = await enforcePlatformRateLimit();
+  if (rateLimit) return rateLimit;
 
   const { organizationId: rawOrganizationId, keyId } = await context.params;
   const organizationId = parseUuid(rawOrganizationId);

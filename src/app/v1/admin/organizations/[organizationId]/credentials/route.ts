@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { authorizePlatform } from "@/core/application/security/auth";
+import { enforcePlatformRateLimit } from "@/core/application/rate-limit/rate-limit";
 import { getPrisma } from "@/core/infrastructure/db/prisma";
 import { logger } from "@/core/infrastructure/logging/logger";
 import { executeIdempotently } from "@/core/application/idempotency/execute-idempotently";
@@ -36,6 +37,9 @@ export async function GET(
 
   const authResponse = authorizePlatform(request, bodyResult.body);
   if (authResponse) return authResponse;
+
+  const rateLimit = await enforcePlatformRateLimit();
+  if (rateLimit) return rateLimit;
 
   const { organizationId: rawId } = await context.params;
   const organizationId = parseUuid(rawId);
@@ -86,6 +90,9 @@ export async function POST(
 
   const authResponse = authorizePlatform(request, bodyResult.body);
   if (authResponse) return authResponse;
+
+  const rateLimit = await enforcePlatformRateLimit();
+  if (rateLimit) return rateLimit;
 
   const { organizationId: rawId } = await context.params;
   const organizationId = parseUuid(rawId);

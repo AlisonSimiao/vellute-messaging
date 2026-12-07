@@ -1,4 +1,5 @@
 import { authorizeOrganization } from "@/core/application/security/auth";
+import { enforceOrganizationRateLimit } from "@/core/application/rate-limit/rate-limit";
 import { getPrisma } from "@/core/infrastructure/db/prisma";
 import { logger } from "@/core/infrastructure/logging/logger";
 import { problem } from "@/core/shared/http/problem";
@@ -10,6 +11,9 @@ export async function GET(request: Request) {
 
   const auth = await authorizeOrganization(request, bodyResult.body);
   if (auth instanceof Response) return auth;
+
+  const rateLimit = await enforceOrganizationRateLimit(auth.organizationId);
+  if (rateLimit) return rateLimit;
 
   try {
     const organization = await getPrisma().organization.findUnique({

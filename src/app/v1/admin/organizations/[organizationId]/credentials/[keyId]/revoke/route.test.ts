@@ -8,6 +8,10 @@ vi.mock("@/core/application/security/auth", () => ({
   authorizePlatform: vi.fn().mockReturnValue(null),
 }));
 
+vi.mock("@/core/application/rate-limit/rate-limit", () => ({
+  enforcePlatformRateLimit: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@/core/application/idempotency/execute-idempotently", () => ({
   executeIdempotently: mocks.executeIdempotently,
 }));

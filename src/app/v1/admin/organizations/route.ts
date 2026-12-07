@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authorizePlatform } from "@/core/application/security/auth";
+import { enforcePlatformRateLimit } from "@/core/application/rate-limit/rate-limit";
 import { executeIdempotently } from "@/core/application/idempotency/execute-idempotently";
 import {
   parseJson,
@@ -28,6 +29,9 @@ export async function POST(request: Request) {
 
   const authResponse = authorizePlatform(request, bodyResult.body);
   if (authResponse) return authResponse;
+
+  const rateLimit = await enforcePlatformRateLimit();
+  if (rateLimit) return rateLimit;
 
   const idempotencyKey = requireIdempotencyKey(request);
   if (idempotencyKey instanceof Response) return idempotencyKey;

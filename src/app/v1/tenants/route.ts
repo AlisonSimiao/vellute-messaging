@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authorizeOrganization } from "@/core/application/security/auth";
+import { enforceOrganizationRateLimit } from "@/core/application/rate-limit/rate-limit";
 import { getPrisma } from "@/core/infrastructure/db/prisma";
 import { logger } from "@/core/infrastructure/logging/logger";
 import { executeIdempotently } from "@/core/application/idempotency/execute-idempotently";
@@ -28,6 +29,9 @@ export async function GET(request: Request) {
 
   const auth = await authorizeOrganization(request, bodyResult.body);
   if (auth instanceof Response) return auth;
+
+  const rateLimit = await enforceOrganizationRateLimit(auth.organizationId);
+  if (rateLimit) return rateLimit;
 
   const url = new URL(request.url);
   const limitValue = url.searchParams.get("limit");
@@ -90,6 +94,9 @@ export async function POST(request: Request) {
 
   const auth = await authorizeOrganization(request, bodyResult.body);
   if (auth instanceof Response) return auth;
+
+  const rateLimit = await enforceOrganizationRateLimit(auth.organizationId);
+  if (rateLimit) return rateLimit;
 
   const idempotencyKey = requireIdempotencyKey(request);
   if (idempotencyKey instanceof Response) return idempotencyKey;

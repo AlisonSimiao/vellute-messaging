@@ -214,13 +214,20 @@ const valid =
 
 ## 8. Rate limiting e abuso
 
-| Camada | Regra proposta |
+| Camada | Regra |
 | --- | --- |
 | Vercel WAF / Firewall | limite por IP no webhook e na API (se disponível no plano) |
-| Aplicação | quota por organização/tenant: ex. 60 envios/min, 10 conexões/hora |
+| Aplicação | organização 120 req/min; tenant 60 req/min; plataforma 60 req/min |
 | Fila | concorrência limitada por consumidor; backoff respeita `Retry-After` |
 | Meta | respeitar limites do número/portfólio; erro 80007/130429 → backoff |
 | Corpo | 1 MB API interna; 3 MB webhook |
+
+O rate limit da aplicação usa janela fixa de 60 s na tabela `rate_limit_counters`, com
+incremento atômico no Postgres (`INSERT ... ON CONFLICT ... RETURNING`). A chave é
+`organization:<id>`, `tenant:<organizationId>:<tenantId>` e `platform`. Ao exceder, a resposta
+é `429` com `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining` e `RateLimit-Reset`. Se o
+contador estiver indisponível, a API **falha aberta** e registra o erro, para não derrubar o
+serviço por causa do limitador.
 
 Proteções adicionais:
 
@@ -314,7 +321,7 @@ definidos antes do piloto.
 - [ ] Nenhum segredo em log, fila ou resposta após a criação (teste de redaction).
 - [ ] Tokens Meta e credenciais cifrados com envelope encryption.
 - [ ] Teste de IDOR cross-organization e cross-tenant em todos os recursos.
-- [ ] Rate limit por organização/tenant e body limit.
+- [x] Rate limit por organização/tenant e body limit.
 - [ ] Dependências auditadas no CI (`yarn audit` ou equivalente).
 - [ ] Preview usa credenciais de teste.
 - [ ] Backup/PITR do Neon habilitado e restore testado.

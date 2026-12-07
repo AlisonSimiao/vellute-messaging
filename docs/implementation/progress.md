@@ -1,7 +1,7 @@
 # Progresso e decisões — vellute-messaging
 
 **Última atualização:** 2026-12-06
-**Versão:** 0.9 (API da Fase 2 em andamento)
+**Versão:** 0.12 (Fase 2 implementada e validada em Postgres efêmero; migração pendente no Neon)
 **Fase atual:** Fase 2 — autenticação, organização e tenants
 **Ambiente de produção:** inexistente
 
@@ -17,8 +17,20 @@
 | Cobrança pré-paga | ⚪ pós-MVP | modelo definido (ADR-0016); implementação fora do MVP |
 | Infraestrutura | 🟡 parcial | Neon de desenvolvimento em `aws-us-east-1`; projeto Vercel ligado ao GitHub para `iad1`; produção ainda não configurada |
 | Roadmap | 🟡 proposto | 10 semanas, 1–2 devs |
-| Implementação | 🟡 Fase 2 | HMAC, provisionamento de organização/credenciais, isolamento e idempotência; sem integração WhatsApp |
+| Implementação | 🟡 Fase 2 | HMAC, provisionamento de organização/credenciais, isolamento, idempotência e rate limit; faltam Sentry/log drain, migração aplicada no Neon e integração WhatsApp |
 | Recursos Vercel/Neon | 🟡 parcial | Banco de desenvolvimento próprio em `aws-us-east-1` e database separado `vellute_messaging_dev` no projeto Vellute em `aws-sa-east-1`; preview Vercel protegido por SSO, sem variáveis de aplicação |
+
+### 1.1 Status das fases
+
+| Fase | Status | Entregue | Pendente |
+| --- | --- | --- | --- |
+| Fase 0 — desbloqueios Meta | ⚪ não iniciada | decisão de modelo `DIRECT` | Business Verification, App Review, `config_id`, política/termos públicos |
+| Fase 1 — fundação | 🟡 publicada com lacunas | repositório, Next.js 16/TS, Prisma + Neon dev, health check com banco, pino, preview Vercel em `iad1`, testes/lint/typecheck | CI (`.github`), Sentry/log drain, branch Neon por preview, aprovação formal dos ADRs |
+| Fase 2 — organizações e API base | 🟡 implementada, aguardando aplicação no Neon | HMAC de plataforma/organização, provisionamento de organização, credenciais e revogação, upsert/listagem/consulta de tenants, idempotência, isolamento por organização, `problem+json`, rate limit por organização/tenant/plataforma, teste de IDOR | aplicar a migração no Neon e rodar `npm run test:db` contra ele; fechar checklist de aceite |
+| Fase 3+ | ⚪ não iniciada | — | conexão WhatsApp, templates, envio assíncrono, status, entrega de eventos |
+
+> Nenhum recurso de produção foi criado. O banco de desenvolvimento não deve ser promovido a
+> produção.
 
 ## 2. Documentos
 
@@ -164,18 +176,21 @@
 | Sem endpoint de webhook do consumidor | D12 não demonstrável | definir no piloto |
 | Vercel Hobby | uso comercial não permitido pelos termos do plano | migrar a equipe para plano pago antes de produção |
 | Vercel sem domínio/secrets/deployment | API não está publicamente disponível | usuário configura secrets no painel e define domínio após migrar o plano |
+| Migração de rate limit não aplicada no Neon | o Neon de desenvolvimento estava inacessível em 2026-12-06; o SQL foi validado em Postgres 16 efêmero e o limitador falha aberto sem a tabela | aplicar `prisma migrate deploy` e rodar `npm run test:db` quando o banco responder |
 | Chave-mestra sem keyring | rotação de chaves antigas não suportada | implementar keyring antes de operar com segredos persistidos |
 | Integração Meta ausente | não envia nem recebe mensagens WhatsApp | concluir App Review e fases de conexão/mensagens |
 
 ## 7. Próximas ações (ordem)
 
-1. Revisar a implementação de auth/idempotência e adicionar testes de integração contra o Neon.
-2. Atualizar OpenAPI conforme as rotas implementadas e manter as demais operações marcadas como alvo.
-3. Provisionar Neon e secrets isolados para produção; nunca usar o banco de desenvolvimento como produção.
-4. Configurar plano/domínio/proteção da Vercel adequados ao acesso público e validar deployment.
-5. Implementar rotação de chaves e observabilidade antes de armazenar credenciais reais.
-6. Iniciar integração Meta somente após Business Verification, App Review e número de teste.
-7. Definir endpoint e segredo de webhook do consumidor para o piloto.
+1. Fechar as lacunas da Fase 1: pipeline de CI (lint, typecheck, testes, build), Sentry/log drain e branch Neon por preview.
+2. Aplicar a migração `202612062200_rate_limit` no Neon e rodar `npm run test:db` para validar o teste de IDOR e o rate limit contra o banco.
+3. Revisar a implementação de auth/idempotência e ampliar os testes de integração.
+4. Atualizar OpenAPI conforme as rotas implementadas e manter as demais operações marcadas como alvo.
+5. Provisionar Neon e secrets isolados para produção; nunca usar o banco de desenvolvimento como produção.
+6. Configurar plano/domínio/proteção da Vercel adequados ao acesso público e validar deployment.
+7. Implementar rotação de chaves e observabilidade antes de armazenar credenciais reais.
+8. Iniciar integração Meta somente após Business Verification, App Review e número de teste.
+9. Definir endpoint e segredo de webhook do consumidor para o piloto.
 
 ## 8. Changelog
 
@@ -191,3 +206,5 @@
 | 2026-12-06 | Revisão 0.8: criado projeto Vercel `vellute-messaging` na equipe Hobby, ligado ao repositório GitHub e configurado para funções em `iad1`; deployment não iniciado porque o repositório ainda não tem branch padrão/commit. Proteção padrão da equipe mantida. |
 | 2026-12-06 | Revisão 0.9: implementada a base da API da Fase 2 (HMAC, organizações, credenciais, tenants e idempotência); aplicadas as migrações inicial e de idempotência no Neon de desenvolvimento. Testes, lint, typecheck e build passaram. |
 | 2026-12-06 | Revisão 0.10: criado database separado `vellute_messaging_dev` no projeto Neon Vellute, com role restrito e migrações verificadas; criado preview Vercel em `dev-preview`, protegido por SSO. Corrigido build para gerar Prisma Client. Preview está READY, mas retorna health degradado sem `DATABASE_URL` e demais variáveis. Domínio `message.vellute.online` não conectado; produção comercial permanece bloqueada pelo plano Hobby. |
+| 2026-12-06 | Revisão 0.11: passagem de consistência pós-Fase 1 e durante a Fase 2. Link checker sem links quebrados; OpenAPI 0.6.0 válido no Redocly; testes, lint e typecheck verdes. Registrado o que a Fase 1 deixou pendente (CI, Sentry/log drain, branch Neon por preview) e removido critério de aceite de recarga de créditos, herdado do pré-pago fora do MVP. Nenhum recurso provisionado ou alterado. |
+| 2026-12-06 | Revisão 0.12: Fase 2 implementada. Rate limit de janela fixa por organização/tenant/plataforma com contador atômico no Postgres, resposta `429` com `Retry-After`/`RateLimit-*` e falha aberta; teste unitário do limitador; teste de integração de IDOR cross-organization/cross-tenant (`npm run test:db`); OpenAPI 0.7.0 com `429` nas rotas implementadas. As três migrações foram aplicadas e os 21 testes passaram em um Postgres 16 efêmero via Docker. O Neon de desenvolvimento estava inacessível (P1001), então a migração ainda não foi aplicada lá. Nenhum recurso de produção foi criado. |

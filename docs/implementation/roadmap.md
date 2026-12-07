@@ -88,7 +88,9 @@ pode seguir com app de teste e número sandbox.
 - Organização A não acessa tenant de B, mesmo com `tenantId` válido.
 - Upsert repetido não duplica tenant e não muda o `id`.
 - Credencial de organização não acessa `/v1/admin/*`.
-- Recarga administrativa credita saldo e o extrato reflete a operação.
+- Provisionamento e revogação de credenciais são idempotentes e não expõem segredos.
+- Rate limit por organização/tenant responde `429` com `Retry-After` e headers `RateLimit-*`.
+- Teste de IDOR cross-organization/cross-tenant passa contra o banco (`npm run test:db`).
 - OpenAPI lint sem erros.
 - Teste de carga simples: 50 req/s de health sem degradar.
 

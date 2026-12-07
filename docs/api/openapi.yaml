@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Messaging API
-  version: 0.6.0
+  version: 0.7.0
   summary: Plataforma de mensagens transacionais via WhatsApp
   description: |
     API serviço-a-serviço de uma plataforma independente de mensagens transacionais.
@@ -26,8 +26,14 @@ info:
 
     ## Estado da implementação
     O contrato descreve o MVP-alvo. Nesta versão estão implementados o health check, consulta da
-    organização autenticada, provisionamento de organizações e credenciais, e criação/listagem/
-    atualização de tenants. As demais operações ainda não estão disponíveis.
+    organização autenticada, provisionamento de organizações e credenciais, criação/listagem/
+    atualização de tenants e rate limit por organização/tenant/plataforma. As demais operações
+    ainda não estão disponíveis.
+
+    ## Rate limit
+    Cada organização tem um limite por minuto; rotas de tenant também aplicam um limite por
+    tenant. Rotas administrativas usam um limite por plataforma. Ao exceder, a API responde
+    `429` com `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining` e `RateLimit-Reset`.
 
     ## Organização e tenant
     A credencial identifica a **organização**. O consumidor não envia `organizationId` no corpo.
@@ -155,6 +161,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /v1/tenants:
     get:
@@ -186,6 +194,8 @@ paths:
                     type: [string, "null"]
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
     post:
       tags: [Tenants]
       operationId: upsertTenant
@@ -222,6 +232,8 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /v1/tenants/{tenantId}:
     parameters:
@@ -241,6 +253,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
     patch:
       tags: [Tenants]
       operationId: updateTenant
@@ -264,6 +278,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /v1/tenants/{tenantId}/connections:
     parameters:
@@ -1143,6 +1159,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /v1/admin/organizations/{organizationId}:
     parameters:
@@ -1216,6 +1234,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
     post:
       tags: [Admin]
       operationId: createCredential
@@ -1246,6 +1266,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /v1/admin/organizations/{organizationId}/credentials/{keyId}/revoke:
     parameters:
@@ -1270,6 +1292,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /webhooks/meta:
     get:
@@ -1460,6 +1484,18 @@ components:
       description: Segundos até nova tentativa.
       schema:
         type: integer
+    RateLimitLimit:
+      description: Limite de requisições na janela atual.
+      schema:
+        type: integer
+    RateLimitRemaining:
+      description: Requisições restantes na janela atual.
+      schema:
+        type: integer
+    RateLimitReset:
+      description: Segundos até o fim da janela atual.
+      schema:
+        type: integer
 
   responses:
     BadRequest:
@@ -1497,6 +1533,12 @@ components:
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
       content:
         application/problem+json:
           schema:

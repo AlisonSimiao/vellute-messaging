@@ -11,6 +11,10 @@ vi.mock("@/core/application/security/auth", () => ({
   }),
 }));
 
+vi.mock("@/core/application/rate-limit/rate-limit", () => ({
+  enforceOrganizationRateLimit: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@/core/infrastructure/db/prisma", () => ({
   getPrisma: () => ({
     tenant: {

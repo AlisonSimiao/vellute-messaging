@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authorizeOrganization } from "@/core/application/security/auth";
+import { enforceOrganizationRateLimit } from "@/core/application/rate-limit/rate-limit";
 import { getPrisma } from "@/core/infrastructure/db/prisma";
 import { logger } from "@/core/infrastructure/logging/logger";
 import { problem } from "@/core/shared/http/problem";
@@ -32,6 +33,12 @@ export async function GET(
     return problem(404, "not_found", "Tenant was not found");
   }
 
+  const rateLimit = await enforceOrganizationRateLimit(
+    auth.organizationId,
+    tenantId,
+  );
+  if (rateLimit) return rateLimit;
+
   try {
     const tenant = await getPrisma().tenant.findFirst({
       where: { id: tenantId, organizationId: auth.organizationId },
@@ -62,6 +69,12 @@ export async function PATCH(
   if (!z.string().uuid().safeParse(tenantId).success) {
     return problem(404, "not_found", "Tenant was not found");
   }
+
+  const rateLimit = await enforceOrganizationRateLimit(
+    auth.organizationId,
+    tenantId,
+  );
+  if (rateLimit) return rateLimit;
 
   const parsed = parseJson(bodyResult.body, updateTenantSchema);
   if ("response" in parsed) return parsed.response;

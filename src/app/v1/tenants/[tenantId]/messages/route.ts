@@ -97,14 +97,6 @@ export async function POST(
           metadata: parsed.data.metadata as Record<string, unknown> | undefined,
         }, transaction);
 
-        // MVP: dispatch inline (sem Vercel Queues ainda). Garante execução confiável.
-        await dispatchQueuedMessage(message.id).catch((error) => {
-          logger.error(
-            { errorName: error instanceof Error ? error.name : "UnknownError", messageId: message.id },
-            "message dispatch failed",
-          );
-        });
-
         return {
           status: 202,
           body: {
@@ -131,7 +123,19 @@ export async function POST(
     },
   );
 
-  // Normalize 202 idempotent replay body status casing is already stored; just return.
+  if (result.status === 202 && result.headers.get("Idempotency-Replayed") !== "true") {
+    const body = await result.clone().json().catch(() => null) as { messageId?: string } | null;
+    if (body?.messageId) {
+      // MVP: dispatch inline após commit da idempotência (sem Vercel Queues ainda).
+      await dispatchQueuedMessage(body.messageId).catch((error) => {
+        logger.error(
+          { errorName: error instanceof Error ? error.name : "UnknownError", messageId: body.messageId },
+          "message dispatch failed",
+        );
+      });
+    }
+  }
+
   return result;
 }
 

@@ -167,7 +167,7 @@ Alternativa: criar o projeto no console Neon e configurar as variáveis manualme
 | Variável | Uso | Observação |
 | --- | --- | --- |
 | `DATABASE_URL` | runtime | host pooled (`-pooler`), TLS obrigatório |
-| `DIRECT_URL` | migrações | conexão direta, sem pooler |
+| `DIRECT_URL` | migrações | conexão direta, sem pooler; role com `CREATE` no schema `public` (owner ou migrador) |
 
 Prisma 7 com `@prisma/adapter-pg`:
 
@@ -201,6 +201,8 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma
 ### 5.3 Migrações
 
 - `prisma migrate deploy` no pipeline, contra `DIRECT_URL`, **antes** do deploy da aplicação.
+- O role de runtime (`DATABASE_URL`) não deve ter DDL. Em Neon, o schema `public` pertence a
+  `pg_database_owner`; use o owner ou um role dedicado de migração no `DIRECT_URL`.
 - Nunca `prisma db push` em produção.
 - Estratégia expand/contract para mudanças incompatíveis:
   1. adiciona coluna nullable + código que escreve nos dois formatos;

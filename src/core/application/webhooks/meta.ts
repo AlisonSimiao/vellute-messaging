@@ -190,14 +190,39 @@ function phoneNumberId(value: Record<string, unknown>): string | undefined {
   return asString(metadata.phone_number_id);
 }
 
-function errorCode(status: Record<string, unknown>): number | null {
+/** Limite de caracteres para os textos de erro vindos da Meta. */
+const MAX_PROVIDER_ERROR_TEXT = 300;
+
+/**
+ * Remove números de telefone do texto do erro antes de persistir.
+ * O `error_data.details` da Meta costuma trazer o destinatário, por isso só
+ * `title` e `message` são aproveitados — e ainda passam por este scrub.
+ */
+function scrubProviderErrorText(value: string): string {
+  return value
+    .replace(/\+?\d{10,}/g, "[redacted:number]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_PROVIDER_ERROR_TEXT);
+}
+
+function statusError(status: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(status.errors) || status.errors.length === 0) {
-    return null;
+    return {};
   }
 
   const first = status.errors[0];
-  if (!isRecord(first) || typeof first.code !== "number") return null;
-  return first.code;
+  if (!isRecord(first)) return {};
+
+  const code = typeof first.code === "number" ? first.code : null;
+  const text = (key: "title" | "message") => {
+    const value = first[key];
+    return typeof value === "string" && value.trim()
+      ? scrubProviderErrorText(value)
+      : null;
+  };
+
+  return { errorCode: code, errorTitle: text("title"), errorMessage: text("message") };
 }
 
 export function normalizeMetaPayload(
@@ -281,7 +306,7 @@ export function normalizeMetaPayload(
                 id,
                 status,
                 timestamp: timestamp || null,
-                errorCode: errorCode(item),
+                ...statusError(item),
               },
             },
           });

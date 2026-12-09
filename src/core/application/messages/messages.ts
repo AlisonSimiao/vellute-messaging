@@ -184,6 +184,7 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
         failedAt: finishedAt,
         providerErrorCode: "dispatch_error",
         providerErrorTitle: "Falha interna ao enviar",
+        providerErrorMessage: null,
       },
     });
     logger.error({ err: error, messageId: message.id }, "message dispatch failed");
@@ -214,6 +215,7 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
           sentAt: finishedAt,
           providerErrorCode: null,
           providerErrorTitle: null,
+          providerErrorMessage: null,
         },
       }),
     ]);
@@ -244,7 +246,8 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
         status: "FAILED",
         failedAt: finishedAt,
         providerErrorCode: result.code ?? null,
-        providerErrorTitle: result.title ?? result.message ?? null,
+        providerErrorTitle: result.title ?? null,
+        providerErrorMessage: result.message ?? null,
       },
     }),
   ]);

@@ -101,7 +101,7 @@ describe("meta webhook normalization", () => {
     expect(first[0].dedupeKey).not.toBe(second[0].dedupeKey);
   });
 
-  it("sanitizes status events and keeps the error code", () => {
+  it("sanitizes status events and keeps the error code and text", () => {
     const envelope = metaWebhookEnvelopeSchema.parse({
       object: "whatsapp_business_account",
       entry: [
@@ -122,6 +122,7 @@ describe("meta webhook normalization", () => {
                       {
                         code: 131026,
                         title: "Message undeliverable",
+                        message: "Message failed to send to 5511999999999",
                         error_data: { details: "5511999999999" },
                       },
                     ],
@@ -139,11 +140,16 @@ describe("meta webhook normalization", () => {
 
     expect(events[0].payload).toMatchObject({
       kind: "status",
-      status: { id: "wamid.1", status: "failed", errorCode: 131026 },
+      status: {
+        id: "wamid.1",
+        status: "failed",
+        errorCode: 131026,
+        errorTitle: "Message undeliverable",
+        errorMessage: "Message failed to send to [redacted:number]",
+      },
     });
     expect(events[0].kind).toBe("status");
     expect(serialized).not.toContain("5511999999999");
-    expect(serialized).not.toContain("Message undeliverable");
   });
 
   it("marks unknown fields as ignored and keeps the payload sanitized", () => {

@@ -185,7 +185,7 @@ Credencial HMAC de uma organização.
 | `payload` | json | variáveis/texto validados |
 | `status` | enum | ver máquina de estados |
 | `wamid` | string? único | id da Meta |
-| `providerErrorCode` / `providerErrorTitle` | string? | |
+| `providerErrorCode` / `providerErrorTitle` / `providerErrorMessage` | string? | código + textos do erro da Meta (telefones mascarados) |
 | `providerErrorDetails` | json? | sanitizado |
 | `idempotencyKey` | string? | única por organização |
 | `scheduledMessageId` | fk? único | |
@@ -621,7 +621,7 @@ model Message {
   wamid                String?       @unique
   providerErrorCode    String?
   providerErrorTitle   String?
-  providerErrorDetails Json?
+  providerErrorMessage String?
   idempotencyKey       String?
   scheduledMessageId   String?       @unique
   scheduledMessage     ScheduledMessage? @relation(fields: [scheduledMessageId], references: [id], onDelete: SetNull)

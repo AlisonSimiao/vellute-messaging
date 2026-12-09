@@ -37,7 +37,14 @@ async function applyStatusEvent(
   event: NormalizedMetaEvent,
 ): Promise<MetaEventOutcome> {
   const payload = event.payload as {
-    status?: { id?: unknown; status?: unknown; errorCode?: unknown; timestamp?: unknown };
+    status?: {
+      id?: unknown;
+      status?: unknown;
+      errorCode?: unknown;
+      errorTitle?: unknown;
+      errorMessage?: unknown;
+      timestamp?: unknown;
+    };
   };
   const statusPayload = payload.status;
   const wamid = typeof statusPayload?.id === "string" ? statusPayload.id : undefined;
@@ -75,6 +82,12 @@ async function applyStatusEvent(
     data.failedAt = occurredAt;
     if (typeof statusPayload?.errorCode === "number") {
       data.providerErrorCode = String(statusPayload.errorCode);
+    }
+    if (typeof statusPayload?.errorTitle === "string") {
+      data.providerErrorTitle = statusPayload.errorTitle;
+    }
+    if (typeof statusPayload?.errorMessage === "string") {
+      data.providerErrorMessage = statusPayload.errorMessage;
     }
   }
 

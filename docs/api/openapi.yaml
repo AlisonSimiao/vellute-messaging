@@ -2007,6 +2007,9 @@ components:
           type: [string, "null"]
         providerErrorTitle:
           type: [string, "null"]
+        providerErrorMessage:
+          type: [string, "null"]
+          description: Texto do erro devolvido pela Meta (telefones mascarados, máx. 300 caracteres).
         createdAt:
           type: string
           format: date-time

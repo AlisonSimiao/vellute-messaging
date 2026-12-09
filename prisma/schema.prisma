@@ -232,6 +232,7 @@ model Message {
   wamid              String?
   providerErrorCode  String?
   providerErrorTitle String?
+  providerErrorMessage String?
   queuedAt           DateTime      @default(now())
   sentAt             DateTime?
   deliveredAt        DateTime?

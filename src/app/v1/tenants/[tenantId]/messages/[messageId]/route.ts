@@ -64,6 +64,7 @@ export async function GET(
       wamid: message.wamid,
       providerErrorCode: message.providerErrorCode,
       providerErrorTitle: message.providerErrorTitle,
+      providerErrorMessage: message.providerErrorMessage,
       createdAt: message.createdAt.toISOString(),
       updatedAt: message.updatedAt.toISOString(),
       payload: message.payload,

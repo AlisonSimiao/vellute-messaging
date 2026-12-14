@@ -123,7 +123,7 @@ Credencial HMAC de uma organização.
 | Campo | Tipo | Regra |
 | --- | --- | --- |
 | `id` | uuid | exposto como `connectionId` |
-| `tenantId` | fk | obrigatório |
+| `organizationId` | fk | obrigatório (ADR-0018: o número é do Vellute) |
 | `wabaId` | string | conta WhatsApp Business (Messaging account) |
 | `phoneNumberId` | string | id do número na Cloud API |
 | `businessId` | string? | portfólio Meta |
@@ -142,10 +142,19 @@ Credencial HMAC de uma organização.
 
 **Invariantes**
 
-- `@@unique([tenantId, phoneNumberId])`.
+- `@@unique([organizationId, phoneNumberId])`.
+- Una conexão atende todos os tenants da organização (ADR-0018).
 - Token só existe cifrado; nunca é serializado.
 - `CONNECTED` exige `registeredAt` e token válido.
 - Desconectar preserva histórico.
+
+### 3.4.1 ChannelSuppression
+
+`channel_suppressions (organizationId, phoneE164, source)` guarda o opt-out no nível
+da organização (ADR-0018). O `STOP` vem do inbound e vale para o número inteiro:
+bloqueia o envio (`422 recipient_opted_out`) antes de qualquer chamada à Meta,
+inclusive para contatos que ainda não existem naquela clínica. O `START` remove a
+supressão. O `optInStatus` do contato continua existindo para o histórico por tenant.
 
 ### 3.5 Template
 
@@ -487,6 +496,8 @@ model Organization {
 
   tenants          Tenant[]
   credentials      ApiCredential[]
+  connections      WhatsAppConnection[]
+  suppressions     ChannelSuppression[]
   webhookEndpoints WebhookEndpoint[]
   idempotencies    IdempotencyKey[]
 
@@ -504,7 +515,6 @@ model Tenant {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  connections    WhatsAppConnection[]
   templates      Template[]
   messages       Message[]
   contacts       Contact[]
@@ -535,8 +545,8 @@ model ApiCredential {
 
 model WhatsAppConnection {
   id                    String           @id @default(uuid())
-  tenantId              String
-  tenant                Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  organizationId        String
+  organization          Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   wabaId                String
   phoneNumberId         String
   businessId            String?
@@ -562,9 +572,22 @@ model WhatsAppConnection {
   scheduled      ScheduledMessage[]
   signupSessions EmbeddedSignupSession[]
 
-  @@unique([tenantId, phoneNumberId])
-  @@index([tenantId, status])
+  @@unique([organizationId, phoneNumberId])
+  @@index([organizationId, status])
   @@index([wabaId])
+}
+
+model ChannelSuppression {
+  id             String      @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  phoneE164      String
+  source         OptInSource
+  reason         String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([organizationId, phoneE164])
 }
 
 model ConnectionEvent {

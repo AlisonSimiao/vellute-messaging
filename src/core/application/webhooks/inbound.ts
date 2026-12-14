@@ -115,7 +115,7 @@ export async function applyMetaEvent(
 
   const connection = await prisma.whatsAppConnection.findFirst({
     where: { phoneNumberId: event.phoneNumberId },
-    select: { tenantId: true },
+    select: { organizationId: true },
   });
 
   if (!connection) {
@@ -127,37 +127,74 @@ export async function applyMetaEvent(
   }
 
   const occurredAt = event.occurredAt ?? new Date();
-  const inbound = { lastInboundAt: occurredAt };
-  const update =
-    event.classification === "OPT_OUT"
-      ? {
-          ...inbound,
-          optInStatus: "OPTED_OUT" as const,
-          optInSource: "WHATSAPP_REPLY" as const,
-          optOutAt: occurredAt,
-        }
-      : event.classification === "OPT_IN"
-        ? {
-            ...inbound,
-            optInStatus: "OPTED_IN" as const,
-            optInSource: "WHATSAPP_REPLY" as const,
-            optInAt: occurredAt,
-          }
-        : inbound;
+  const tenants = await prisma.tenant.findMany({
+    where: { organizationId: connection.organizationId },
+    select: { id: true },
+  });
+  const tenantIds = tenants.map((tenant) => tenant.id);
 
-  await prisma.contact.upsert({
-    where: {
-      tenantId_phoneE164: {
-        tenantId: connection.tenantId,
-        phoneE164: event.senderE164,
-      },
-    },
-    create: {
-      tenantId: connection.tenantId,
-      phoneE164: event.senderE164,
-      ...update,
-    },
-    update,
+  if (tenantIds.length === 0) {
+    logger.warn(
+      { organizationId: connection.organizationId },
+      "inbound event without tenants",
+    );
+    return { status: "PROCESSED" };
+  }
+
+  // O número é compartilhado por todos os tenants da organização: o consentimento
+  // vale para o canal inteiro (STOP bloqueia qualquer envio daquele número).
+  if (event.classification === "OPT_OUT" || event.classification === "OPT_IN") {
+    const optOut = event.classification === "OPT_OUT";
+
+    if (optOut) {
+      await prisma.channelSuppression.upsert({
+        where: {
+          organizationId_phoneE164: {
+            organizationId: connection.organizationId,
+            phoneE164: event.senderE164,
+          },
+        },
+        create: {
+          organizationId: connection.organizationId,
+          phoneE164: event.senderE164,
+          source: "WHATSAPP_REPLY",
+        },
+        update: { source: "WHATSAPP_REPLY" },
+      });
+    } else {
+      await prisma.channelSuppression.deleteMany({
+        where: {
+          organizationId: connection.organizationId,
+          phoneE164: event.senderE164,
+        },
+      });
+    }
+
+    await prisma.contact.updateMany({
+      where: { tenantId: { in: tenantIds }, phoneE164: event.senderE164 },
+      data: optOut
+        ? {
+            optInStatus: "OPTED_OUT",
+            optInSource: "WHATSAPP_REPLY",
+            optOutAt: occurredAt,
+            lastInboundAt: occurredAt,
+          }
+        : {
+            optInStatus: "OPTED_IN",
+            optInSource: "WHATSAPP_REPLY",
+            optInAt: occurredAt,
+            lastInboundAt: occurredAt,
+          },
+    });
+
+    return { status: "PROCESSED" };
+  }
+
+  // Demais mensagens não são atribuíveis a uma clínica quando o número é
+  // compartilhado; só atualizamos contatos que já existem (sem criar novos).
+  await prisma.contact.updateMany({
+    where: { tenantId: { in: tenantIds }, phoneE164: event.senderE164 },
+    data: { lastInboundAt: occurredAt },
   });
 
   return { status: "PROCESSED" };

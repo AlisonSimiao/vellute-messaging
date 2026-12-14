@@ -50,7 +50,7 @@ export async function createQueuedTemplateMessage(
 
   const tenant = await prisma.tenant.findFirst({
     where: { id: command.tenantId, organizationId: command.organizationId },
-    select: { id: true, status: true },
+    select: { id: true, organizationId: true, status: true },
   });
   if (!tenant || tenant.status !== "ACTIVE") {
     throw new SendTemplateError("tenant_not_found", "Tenant was not found");
@@ -58,7 +58,7 @@ export async function createQueuedTemplateMessage(
 
   const connections = await prisma.whatsAppConnection.findMany({
     where: {
-      tenantId: tenant.id,
+      organizationId: tenant.organizationId,
       ...(command.connectionId ? { id: command.connectionId } : {}),
     },
     select: { id: true, status: true },
@@ -75,13 +75,28 @@ export async function createQueuedTemplateMessage(
     throw new SendTemplateError("connection_not_found", "WhatsApp connection was not found");
   }
   if (!command.connectionId && connections.filter((c) => c.status === "CONNECTED").length > 1) {
-    throw new SendTemplateError("connection_ambiguous", "connectionId is required when the tenant has multiple connections");
+    throw new SendTemplateError("connection_ambiguous", "connectionId is required when the organization has multiple connections");
   }
   if (connection.status !== "CONNECTED") {
     throw new SendTemplateError("connection_not_connected", "WhatsApp connection is not connected");
   }
 
   const to = normalizeE164(command.to);
+
+  // Supressão vale para o número inteiro: STOP bloqueia todos os tenants da organização.
+  const suppression = await prisma.channelSuppression.findUnique({
+    where: {
+      organizationId_phoneE164: {
+        organizationId: tenant.organizationId,
+        phoneE164: to,
+      },
+    },
+    select: { id: true },
+  });
+  if (suppression) {
+    throw new SendTemplateError("recipient_opted_out", "Recipient has opted out");
+  }
+
   const contact = await prisma.contact.findUnique({
     where: { tenantId_phoneE164: { tenantId: tenant.id, phoneE164: to } },
     select: { optInStatus: true },

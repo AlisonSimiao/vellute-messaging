@@ -26,6 +26,7 @@ databaseSuite("meta webhook persistence", () => {
   let prisma!: ReturnType<typeof getPrisma>;
   let organizationId = "";
   let tenantId = "";
+  let secondTenantId = "";
 
   function signedBody(body: string): Request {
     const signature = createHmac("sha256", appSecret)
@@ -94,10 +95,20 @@ databaseSuite("meta webhook persistence", () => {
     });
     tenantId = tenant.id;
 
+    // Segundo tenant da mesma organização: o STOP vale para o número inteiro.
+    const secondTenant = await prisma.tenant.create({
+      data: {
+        organizationId,
+        externalId: `tenant-b-${randomUUID()}`,
+        name: "Integration Tenant B",
+      },
+    });
+    secondTenantId = secondTenant.id;
+
     const sealed = sealSecret("integration_fake_token");
     await prisma.whatsAppConnection.create({
       data: {
-        tenantId,
+        organizationId,
         wabaId: entryId,
         phoneNumberId,
         displayPhoneNumber: "+5511500000000",
@@ -109,19 +120,37 @@ databaseSuite("meta webhook persistence", () => {
   });
 
   afterAll(async () => {
-    await prisma.contact.deleteMany({ where: { tenantId } }).catch(() => undefined);
-    await prisma.whatsAppConnection
-      .deleteMany({ where: { tenantId } })
+    await prisma.channelSuppression
+      .deleteMany({ where: { organizationId } })
       .catch(() => undefined);
-    await prisma.tenant.deleteMany({ where: { id: tenantId } }).catch(() => undefined);
+    await prisma.contact
+      .deleteMany({ where: { tenantId: { in: [tenantId, secondTenantId] } } })
+      .catch(() => undefined);
+    await prisma.whatsAppConnection
+      .deleteMany({ where: { organizationId } })
+      .catch(() => undefined);
+    await prisma.tenant
+      .deleteMany({ where: { id: { in: [tenantId, secondTenantId] } } })
+      .catch(() => undefined);
     await prisma.organization
       .deleteMany({ where: { id: organizationId } })
       .catch(() => undefined);
     await prisma.$disconnect();
   }, 30_000);
 
-  it("stores the event once, ignores the replay and records the opt-out", async () => {
+  it("stores the event once, ignores the replay and records the opt-out for every tenant", async () => {
     const body = messageBody();
+
+    // O inbound não cria contato (não sabe a qual clínica a conversa pertence);
+    // o STOP atualiza os contatos que já existem nos tenants da organização.
+    await prisma.contact.createMany({
+      data: [tenantId, secondTenantId].map((id) => ({
+        tenantId: id,
+        phoneE164: `+${sender}`,
+        optInStatus: "OPTED_IN" as const,
+        optInSource: "CONSUMER_ASSERTED" as const,
+      })),
+    });
 
     const first = await POST(signedBody(body));
     expect(first.status).toBe(200);
@@ -144,22 +173,38 @@ databaseSuite("meta webhook persistence", () => {
     expect(serialized).not.toContain(sender);
     expect(serialized).not.toContain("SAIR");
 
-    const contact = await prisma.contact.findUnique({
-      where: { tenantId_phoneE164: { tenantId, phoneE164: `+${sender}` } },
+    for (const id of [tenantId, secondTenantId]) {
+      const contact = await prisma.contact.findUnique({
+        where: { tenantId_phoneE164: { tenantId: id, phoneE164: `+${sender}` } },
+      });
+      expect(contact).not.toBeNull();
+      expect(contact?.optInStatus).toBe("OPTED_OUT");
+      expect(contact?.optInSource).toBe("WHATSAPP_REPLY");
+      expect(contact?.optOutAt).toBeInstanceOf(Date);
+      expect(contact?.lastInboundAt).toBeInstanceOf(Date);
+    }
+
+    const suppression = await prisma.channelSuppression.findUnique({
+      where: {
+        organizationId_phoneE164: {
+          organizationId,
+          phoneE164: `+${sender}`,
+        },
+      },
     });
-    expect(contact).not.toBeNull();
-    expect(contact?.optInStatus).toBe("OPTED_OUT");
-    expect(contact?.optInSource).toBe("WHATSAPP_REPLY");
-    expect(contact?.optOutAt).toBeInstanceOf(Date);
-    expect(contact?.lastInboundAt).toBeInstanceOf(Date);
+    expect(suppression).not.toBeNull();
+    expect(suppression?.source).toBe("WHATSAPP_REPLY");
 
     await prisma.webhookEvent.deleteMany({
       where: { payload: { path: ["message", "id"], equals: messageId } },
     });
-    await prisma.contact.deleteMany({ where: { tenantId } });
+    await prisma.contact.deleteMany({
+      where: { tenantId: { in: [tenantId, secondTenantId] } },
+    });
+    await prisma.channelSuppression.deleteMany({ where: { organizationId } });
   });
 
-  it("keeps a status event pending without failing the request", async () => {
+  it("acks a status event for an unknown message and marks it ignored", async () => {
     const body = JSON.stringify({
       object: "whatsapp_business_account",
       entry: [
@@ -197,7 +242,7 @@ databaseSuite("meta webhook persistence", () => {
       select: { status: true },
     });
     expect(stored).toHaveLength(1);
-    expect(stored[0].status).toBe("RECEIVED");
+    expect(stored[0].status).toBe("IGNORED");
 
     await prisma.webhookEvent.deleteMany({
       where: { payload: { path: ["status", "id"], equals: statusMessageId } },

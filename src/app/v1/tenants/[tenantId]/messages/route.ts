@@ -50,7 +50,7 @@ function mapSendError(error: SendTemplateError): Response {
     case "connection_not_connected":
       return problem(422, "connection_not_connected", "WhatsApp connection is not connected");
     case "connection_ambiguous":
-      return problem(422, "connection_ambiguous", "connectionId is required when the tenant has multiple connections");
+      return problem(422, "connection_ambiguous", "connectionId is required when the organization has multiple connections");
     case "recipient_opted_out":
       return problem(422, "recipient_opted_out", "Recipient has opted out");
   }

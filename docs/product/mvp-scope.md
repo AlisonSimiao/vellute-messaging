@@ -181,7 +181,7 @@ assinados ao consumidor.
 | Carteira de créditos, ledger e bloqueio por saldo | modelo definido na [ADR-0016](../adr/0016-cobranca-pre-paga.md), mas implementação fica para pós-MVP |
 | Multi-canal (SMS, e-mail, push) | o serviço nasce WhatsApp-only, atrás de porta de provedor |
 | Fluxos interativos (botões, listas, flows) | fase 2 |
-| Roteamento por múltiplos números com fallback | MVP usa conexão padrão por tenant |
+| Roteamento por múltiplos números com fallback | MVP usa conexão padrão por organização (ADR-0018) |
 | Portal próprio do tenant | onboarding acontece no produto do consumidor |
 | Data warehouse / BI | fora do escopo de fundação |
 | Rate limiting distribuído sofisticado | MVP usa limites por organização/tenant + limites da Meta |
@@ -204,12 +204,14 @@ assinados ao consumidor.
 
 ## 8. Premissas
 
-1. Cada tenant terá a própria WABA e o próprio número; o Messaging atua como **Tech Provider**
-   (`DIRECT`), e o titular da WABA paga a Meta diretamente.
+1. O número é do **Vellute** e é compartilhado por todas as clínicas (tenants) da organização
+   ([ADR-0018](../adr/0018-numero-unico-do-vellute.md)); o Messaging atua como **Tech Provider**
+   (`DIRECT`) e o Vellute paga a Meta, repassando o custo no seu preço por clínica.
 2. O `externalId` do tenant é definido pelo consumidor e é imutável.
 3. O Vellute opera **uma organização com um tenant por clínica**; o mapeamento
    `clinicId → tenantId` fica no adaptador do Vellute e não existe no domínio do Messaging.
-4. Uma conexão ativa por tenant no MVP; o modelo suporta N conexões.
+4. Uma conexão ativa por organização no MVP; o modelo suporta N conexões por organização
+   (ADR-0018). O opt-out (STOP) é global por número.
 5. O consumidor afirma o consentimento de comunicação; o Messaging mantém o opt-out de canal
    (STOP) e a supressão.
 6. Templates serão utilitários e aprovados pela Meta antes do envio.

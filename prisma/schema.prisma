@@ -84,6 +84,8 @@ model Organization {
   updatedAt       DateTime           @updatedAt
   tenants         Tenant[]
   credentials     ApiCredential[]
+  connections     WhatsAppConnection[]
+  suppressions    ChannelSuppression[]
 
   @@map("organizations")
 }
@@ -99,7 +101,6 @@ model Tenant {
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id])
 
-  connections WhatsAppConnection[]
   contacts    Contact[]
   messages    Message[]
 
@@ -155,7 +156,7 @@ model RateLimitCounter {
 
 model WhatsAppConnection {
   id                    String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId              String           @db.Uuid
+  organizationId        String           @db.Uuid
   wabaId                String
   phoneNumberId         String
   businessId            String?
@@ -174,15 +175,28 @@ model WhatsAppConnection {
   disconnectedAt        DateTime?
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
-  tenant                Tenant           @relation(fields: [tenantId], references: [id])
+  organization          Organization     @relation(fields: [organizationId], references: [id])
   messages              Message[]
 
-  @@unique([tenantId, phoneNumberId])
+  @@unique([organizationId, phoneNumberId])
   @@index([phoneNumberId])
-  @@index([tenantId, status])
+  @@index([organizationId, status])
   @@map("whatsapp_connections")
 }
 
+model ChannelSuppression {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String      @db.Uuid
+  phoneE164      String
+  source         OptInSource
+  reason         String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, phoneE164])
+  @@map("channel_suppressions")
+}
 model Contact {
   id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId      String      @db.Uuid

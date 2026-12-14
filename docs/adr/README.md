@@ -24,6 +24,7 @@ Estados: **proposta** (aguarda aprovação), **aceita**, **substituída**, **rej
 | [0015](0015-sem-conteudo-inbound.md) | Não persistir conteúdo de mensagens recebidas | proposta |
 | [0016](0016-cobranca-pre-paga.md) | Cobrança pré-paga por tenant | aceita (modelo); implementação pós-MVP |
 | [0017](0017-paginas-legais-publicas.md) | Páginas legais públicas no serviço API-only | proposta |
+| [0018](0018-numero-unico-do-vellute.md) | Número único do Vellute e conexão por organização | proposta |
 
 ## Como propor uma nova decisão
 

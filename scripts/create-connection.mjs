@@ -56,13 +56,13 @@ const tenant = await prisma.tenant.upsert({
 
 const connection = await prisma.whatsAppConnection.upsert({
   where: {
-    tenantId_phoneNumberId: {
-      tenantId: tenant.id,
+    organizationId_phoneNumberId: {
+      organizationId: organization.id,
       phoneNumberId,
     },
   },
   create: {
-    tenantId: tenant.id,
+    organizationId: organization.id,
     wabaId,
     phoneNumberId,
     displayPhoneNumber,

@@ -16,6 +16,21 @@ WhatsApp compartilhada, envio por template, status por webhook e opt-out.
 3. Deploy da aplicação.
 4. Smoke test: `GET /v1/health` deve retornar `status: ok` e `database: ok`.
 
+### Conexão por organização (ADR-0018) — migração em duas fases
+
+`whatsapp_connections` deixa de ter `tenantId` e passa a ter `organizationId`. A mudança é
+feita em duas migrações para o código antigo continuar funcionando durante o deploy:
+
+1. Antes de subir o código novo, aplicar só a FASE 1 (compatível com os dois códigos):
+   ```bash
+   DIRECT_URL="postgresql://…" npx prisma migrate deploy
+   # ou, manualmente, só o SQL de 202612141800_organization_connection
+   ```
+2. Subir o código novo e conferir `/v1/health` + um envio de teste.
+3. Aplicar a FASE 2 (`202612141900_connection_drop_tenant`), que remove `tenantId`.
+   Se o passo 2 falhar, a FASE 2 não deve ser aplicada e o rollback do código continua
+   possível (a FASE 1 é retrocompatível).
+
 ## 2. Sweep e retentativa
 
 O envio é despachado inline no `POST /messages`. Falha **transitória** (429/5xx) volta a

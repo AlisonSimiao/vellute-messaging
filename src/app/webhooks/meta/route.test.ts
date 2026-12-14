@@ -6,7 +6,10 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   update: vi.fn(),
   findConnection: vi.fn(),
-  contactUpsert: vi.fn(),
+  findTenants: vi.fn(),
+  suppressionUpsert: vi.fn(),
+  suppressionDeleteMany: vi.fn(),
+  contactUpdateMany: vi.fn(),
   findMessage: vi.fn(),
   updateMessage: vi.fn(),
 }));
@@ -19,7 +22,12 @@ vi.mock("@/core/infrastructure/db/prisma", () => ({
       update: mocks.update,
     },
     whatsAppConnection: { findFirst: mocks.findConnection },
-    contact: { upsert: mocks.contactUpsert },
+    tenant: { findMany: mocks.findTenants },
+    channelSuppression: {
+      upsert: mocks.suppressionUpsert,
+      deleteMany: mocks.suppressionDeleteMany,
+    },
+    contact: { updateMany: mocks.contactUpdateMany },
     message: { findFirst: mocks.findMessage, update: mocks.updateMessage },
   }),
 }));
@@ -126,8 +134,11 @@ beforeEach(() => {
       ),
   );
   mocks.update.mockResolvedValue({});
-  mocks.findConnection.mockResolvedValue({ tenantId: "tenant-1" });
-  mocks.contactUpsert.mockResolvedValue({});
+  mocks.findConnection.mockResolvedValue({ organizationId: "org-1" });
+  mocks.findTenants.mockResolvedValue([{ id: "tenant-1" }, { id: "tenant-2" }]);
+  mocks.suppressionUpsert.mockResolvedValue({});
+  mocks.suppressionDeleteMany.mockResolvedValue({ count: 0 });
+  mocks.contactUpdateMany.mockResolvedValue({ count: 1 });
 });
 
 afterEach(() => {
@@ -208,17 +219,35 @@ describe("POST /webhooks/meta", () => {
 
     expect(mocks.findConnection).toHaveBeenCalledWith({
       where: { phoneNumberId: "phone-1" },
-      select: { tenantId: true },
+      select: { organizationId: true },
     });
-    expect(mocks.contactUpsert).toHaveBeenCalledWith(
+    expect(mocks.findTenants).toHaveBeenCalledWith({
+      where: { organizationId: "org-1" },
+      select: { id: true },
+    });
+    expect(mocks.suppressionUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          tenantId_phoneE164: {
-            tenantId: "tenant-1",
+          organizationId_phoneE164: {
+            organizationId: "org-1",
             phoneE164: "+5511999999999",
           },
         },
-        update: expect.objectContaining({
+        create: expect.objectContaining({
+          organizationId: "org-1",
+          phoneE164: "+5511999999999",
+          source: "WHATSAPP_REPLY",
+        }),
+      }),
+    );
+    // O STOP vale para o número inteiro: todos os tenants da organização.
+    expect(mocks.contactUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId: { in: ["tenant-1", "tenant-2"] },
+          phoneE164: "+5511999999999",
+        },
+        data: expect.objectContaining({
           optInStatus: "OPTED_OUT",
           optInSource: "WHATSAPP_REPLY",
         }),
@@ -244,7 +273,7 @@ describe("POST /webhooks/meta", () => {
       inserted: 0,
       processed: 0,
     });
-    expect(mocks.contactUpsert).not.toHaveBeenCalled();
+    expect(mocks.contactUpdateMany).not.toHaveBeenCalled();
   });
 
   it("ignores an inbound message when no connection matches", async () => {
@@ -255,7 +284,7 @@ describe("POST /webhooks/meta", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ processed: 0 });
 
-    expect(mocks.contactUpsert).not.toHaveBeenCalled();
+    expect(mocks.contactUpdateMany).not.toHaveBeenCalled();
     expect(mocks.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -359,7 +388,7 @@ describe("POST /webhooks/meta", () => {
   });
 
   it("marks the event as failed when processing throws but still acks", async () => {
-    mocks.contactUpsert.mockRejectedValueOnce(new Error("write failed"));
+    mocks.contactUpdateMany.mockRejectedValueOnce(new Error("write failed"));
 
     const response = await POST(signedRequest(messageBody));
 

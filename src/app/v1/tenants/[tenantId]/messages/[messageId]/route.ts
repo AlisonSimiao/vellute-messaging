@@ -70,6 +70,7 @@ export async function GET(
       payload: message.payload,
       metadata: message.metadata,
       queuedAt: message.queuedAt.toISOString(),
+      nextAttemptAt: message.nextAttemptAt?.toISOString() ?? null,
       sentAt: message.sentAt?.toISOString() ?? null,
       deliveredAt: message.deliveredAt?.toISOString() ?? null,
       readAt: message.readAt?.toISOString() ?? null,

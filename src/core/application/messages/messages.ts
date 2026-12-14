@@ -3,6 +3,11 @@ import { getPrisma } from "@/core/infrastructure/db/prisma";
 import { logger } from "@/core/infrastructure/logging/logger";
 import { sendTemplateMessage, type MetaTemplateParameter } from "@/core/infrastructure/meta/cloud-api";
 import { openSecret } from "@/core/shared/security/secret-box";
+import {
+  messageRetryPolicy,
+  nextAttemptAfter,
+  shouldRetry,
+} from "./retry";
 
 type DbClient = Prisma.TransactionClient | ReturnType<typeof getPrisma>;
 
@@ -165,6 +170,9 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
     });
   } catch (error) {
     const finishedAt = new Date();
+    const policy = messageRetryPolicy();
+    const retry = shouldRetry(true, attemptNumber, policy);
+    const nextAttemptAt = retry ? nextAttemptAfter(attemptNumber, policy, finishedAt) : null;
     await prisma.messageAttempt.create({
       data: {
         messageId: message.id,
@@ -180,19 +188,21 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
     await prisma.message.update({
       where: { id: message.id },
       data: {
-        status: "FAILED",
-        failedAt: finishedAt,
+        status: retry ? "QUEUED" : "FAILED",
+        nextAttemptAt,
+        failedAt: retry ? null : finishedAt,
         providerErrorCode: "dispatch_error",
         providerErrorTitle: "Falha interna ao enviar",
         providerErrorMessage: null,
       },
     });
-    logger.error({ err: error, messageId: message.id }, "message dispatch failed");
+    logger.error({ err: error, messageId: message.id, retry }, "message dispatch failed");
     return;
   }
 
   const finishedAt = new Date();
   const durationMs = finishedAt.getTime() - startedAt.getTime();
+  const policy = messageRetryPolicy();
 
   if (result.ok) {
     await prisma.$transaction([
@@ -213,6 +223,7 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
           status: "SENT",
           wamid: result.wamid,
           sentAt: finishedAt,
+          nextAttemptAt: null,
           providerErrorCode: null,
           providerErrorTitle: null,
           providerErrorMessage: null,
@@ -223,8 +234,50 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
   }
 
   const outcome = result.transient ? "TRANSIENT_ERROR" : "PERMANENT_ERROR";
-  // Sem fila/retry automático ainda: falhas transitórias ficam FAILED por enquanto.
-  // A Fase 5 completa vai trocar isso por re-enfileiramento com backoff.
+  const retry = shouldRetry(result.transient, attemptNumber, policy);
+
+  if (retry) {
+    const nextAttemptAt = nextAttemptAfter(attemptNumber, policy, finishedAt);
+    await prisma.$transaction([
+      prisma.messageAttempt.create({
+        data: {
+          messageId: message.id,
+          attemptNumber,
+          outcome,
+          httpStatus: result.httpStatus,
+          providerCode: result.code,
+          providerTitle: result.title,
+          providerMessage: result.message,
+          startedAt,
+          finishedAt,
+          durationMs,
+        },
+      }),
+      prisma.message.update({
+        where: { id: message.id },
+        data: {
+          status: "QUEUED",
+          nextAttemptAt,
+          providerErrorCode: result.code ?? null,
+          providerErrorTitle: result.title ?? null,
+          providerErrorMessage: result.message ?? null,
+        },
+      }),
+    ]);
+    logger.warn(
+      {
+        messageId: message.id,
+        providerCode: result.code,
+        httpStatus: result.httpStatus,
+        attemptNumber,
+        maxAttempts: policy.maxAttempts,
+        nextAttemptAt: nextAttemptAt.toISOString(),
+      },
+      "message send will be retried",
+    );
+    return;
+  }
+
   await prisma.$transaction([
     prisma.messageAttempt.create({
       data: {
@@ -245,6 +298,7 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
       data: {
         status: "FAILED",
         failedAt: finishedAt,
+        nextAttemptAt: null,
         providerErrorCode: result.code ?? null,
         providerErrorTitle: result.title ?? null,
         providerErrorMessage: result.message ?? null,
@@ -252,7 +306,79 @@ export async function dispatchQueuedMessage(messageId: string): Promise<void> {
     }),
   ]);
   logger.warn(
-    { messageId: message.id, providerCode: result.code, httpStatus: result.httpStatus, transient: result.transient },
+    {
+      messageId: message.id,
+      providerCode: result.code,
+      httpStatus: result.httpStatus,
+      attemptNumber,
+      transient: result.transient,
+    },
     "message send failed",
   );
+}
+
+export interface SweepResult {
+  /** Mensagens presas em DISPATCHING devolvidas para a fila. */
+  reclaimed: number;
+  /** Mensagens despachadas nesta passagem. */
+  dispatched: number;
+}
+
+function readSweepInteger(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
+ * Recupera mensagens presas e despacha as QUEUED vencidas.
+ * Roda via cron interno; é idempotente porque cada dispatch reivindica a
+ * mensagem com `updateMany` condicionado a `status = QUEUED`.
+ */
+export async function sweepMessages(
+  now: Date = new Date(),
+  batchSize: number = readSweepInteger("SWEEP_BATCH_SIZE", 25),
+): Promise<SweepResult> {
+  const prisma = getPrisma();
+  const staleSeconds = readSweepInteger("MESSAGE_DISPATCH_STALE_SECONDS", 300);
+  const staleCutoff = new Date(now.getTime() - staleSeconds * 1000);
+
+  const reclaimed = await prisma.message.updateMany({
+    where: { status: "DISPATCHING", updatedAt: { lt: staleCutoff } },
+    data: { status: "QUEUED", nextAttemptAt: now },
+  });
+
+  if (reclaimed.count > 0) {
+    logger.warn(
+      { count: reclaimed.count, staleSeconds },
+      "reclaimed stale dispatching messages",
+    );
+  }
+
+  const due = await prisma.message.findMany({
+    where: {
+      status: "QUEUED",
+      OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+    },
+    orderBy: [
+      { nextAttemptAt: { sort: "asc", nulls: "first" } },
+      { createdAt: "asc" },
+    ],
+    take: batchSize,
+    select: { id: true },
+  });
+
+  let dispatched = 0;
+  for (const message of due) {
+    try {
+      await dispatchQueuedMessage(message.id);
+      dispatched += 1;
+    } catch (error) {
+      logger.error({ err: error, messageId: message.id }, "sweep dispatch failed");
+    }
+  }
+
+  return { reclaimed: reclaimed.count, dispatched };
 }

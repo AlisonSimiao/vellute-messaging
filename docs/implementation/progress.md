@@ -1,8 +1,8 @@
 # Progresso e decisões — vellute-messaging
 
-**Última atualização:** 2026-12-07
-**Versão:** 0.21 (produção aponta para banco separado)
-**Fase atual:** Fase 3 em andamento; envio ainda sem token real e Embedded Signup aguardando `config_id`/App Review
+**Última atualização:** 2026-12-14
+**Versão:** 0.22 (envio com retentativa e sweep)
+**Fase atual:** Fase 3 em andamento; envio de template funcionando com retry/backoff e sweep interno; templates espelhados, agendamento e Embedded Signup pendentes
 **Ambiente de produção:** deploy em `iad1` com variáveis de aplicação e webhook Meta ativos; `DATABASE_URL` de produção aponta para `vellute_messaging_prod` (role dedicado), separado do banco de desenvolvimento
 
 ## 1. Status por área
@@ -17,7 +17,7 @@
 | Cobrança pré-paga | ⚪ pós-MVP | modelo definido (ADR-0016); implementação fora do MVP |
 | Infraestrutura | 🟡 parcial | Neon em `aws-us-east-1` com bancos separados (`vellute_messaging` dev, `vellute_messaging_prod` prod, mesmo projeto/endpoint); Vercel em `iad1` com produção ativa |
 | Roadmap | 🟡 proposto | 10 semanas, 1–2 devs |
-| Implementação | 🟡 Fase 3 | webhook Meta ativo com tráfego real; `WhatsAppConnection` e `Contact` modelados, conexão manual cifrada e opt-in/opt-out processados no inbound; envio, templates e Embedded Signup pendentes |
+| Implementação | 🟡 Fase 3 | webhook Meta ativo com tráfego real; `WhatsAppConnection` e `Contact` modelados, conexão manual cifrada e opt-in/opt-out processados no inbound; envio de template com retry/backoff e sweep interno | templates espelhados, agendamento, fila dedicada e Embedded Signup |
 | Recursos Vercel/Neon | 🟡 parcial | Produção na Vercel em `iad1` (`https://message.vellute.online`) com variáveis de aplicação e webhook Meta ativos; `DATABASE_URL` de produção usa `vellute_messaging_prod` (pooler, role `vellute_messaging_prod_app`); preview continua no banco de desenvolvimento; `DIRECT_URL` só em preview |
 
 ### 1.1 Status das fases
@@ -27,7 +27,7 @@
 | Fase 0 — desbloqueios Meta | 🟡 parcial | decisão de modelo `DIRECT`; termos, privacidade e exclusão de dados públicos e validados em `message.vellute.online` (ADR-0017) | Business Verification, App Review, `config_id` |
 | Fase 1 — fundação | 🟡 publicada com lacunas | repositório, Next.js 16/TS, Prisma + Neon dev, health check com banco, pino, preview Vercel em `iad1`, testes/lint/typecheck | CI (`.github`), Sentry/log drain, branch Neon por preview, aprovação formal dos ADRs |
 | Fase 2 — organizações e API base | ✅ concluída | HMAC de plataforma/organização, provisionamento de organização, credenciais e revogação, upsert/listagem/consulta de tenants, idempotência, isolamento por organização, `problem+json`, rate limit por organização/tenant/plataforma, testes de aceite e de IDOR, migrações aplicadas no Neon | — |
-| Fase 3+ | 🟡 em andamento | webhook Meta validado e recebendo eventos; migração `202612071200_connections_contacts`; conexão manual com token cifrado; contatos com opt-in/opt-out e `lastInboundAt` atualizados no inbound | Embedded Signup, templates, envio assíncrono com fila, processamento de status e entrega de eventos |
+| Fase 3+ | 🟡 em andamento | webhook Meta validado e recebendo eventos; migração `202612071200_connections_contacts`; conexão manual com token cifrado; contatos com opt-in/opt-out e `lastInboundAt` atualizados no inbound; retentativa com backoff, sweep interno e recuperação de `DISPATCHING` | Embedded Signup, templates espelhados, agendamento, fila e entrega de eventos |
 
 > Produção e desenvolvimento usam bancos separados (`vellute_messaging_prod` e
 > `vellute_messaging`), porém no mesmo projeto/endpoint Neon. Antes do piloto, isolar em projeto

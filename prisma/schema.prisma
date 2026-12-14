@@ -234,6 +234,7 @@ model Message {
   providerErrorTitle String?
   providerErrorMessage String?
   queuedAt           DateTime      @default(now())
+  nextAttemptAt      DateTime?
   sentAt             DateTime?
   deliveredAt        DateTime?
   readAt             DateTime?
@@ -248,6 +249,7 @@ model Message {
   @@index([tenantId, createdAt])
   @@index([tenantId, status, createdAt])
   @@index([connectionId, createdAt])
+  @@index([status, nextAttemptAt])
   @@index([wamid])
   @@map("messages")
 }

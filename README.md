@@ -4,8 +4,9 @@ Plataforma independente de mensagens transacionais via **WhatsApp Business Platf
 (Meta Cloud API)**. O Vellute é o primeiro consumidor, não a fonte do modelo.
 
 > **Status: fase 3 em andamento.** Webhook da Meta ativo em `message.vellute.online`; conexões de
-> WhatsApp e contatos são persistidos, e mensagens recebidas atualizam opt-in/opt-out. Envio
-> assíncrono, templates, fila e Embedded Signup ainda não existem. A produção roda no plano Hobby
+> WhatsApp e contatos são persistidos, mensagens recebidas atualizam opt-in/opt-out e o envio de
+> template tem retentativa com backoff e sweep interno. Templates espelhados, fila dedicada,
+> agendamento interno e Embedded Signup ainda não existem. A produção roda no plano Hobby
 > (uso comercial proibido) e usa um banco Neon separado (`vellute_messaging_prod`), no mesmo
 > projeto/endpoint do dev; falta isolar em projeto Neon dedicado antes do piloto.
 
@@ -88,4 +89,5 @@ docs/
 - [Contrato HTTP (OpenAPI)](docs/api/openapi.yaml)
 - [Roadmap](docs/implementation/roadmap.md)
 - [Decisões e progresso](docs/implementation/progress.md)
+- [Runbook operacional](docs/implementation/runbook.md)
 - [ADRs](docs/adr/README.md)

@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   findConnection: vi.fn(),
   contactUpsert: vi.fn(),
+  findMessage: vi.fn(),
+  updateMessage: vi.fn(),
 }));
 
 vi.mock("@/core/infrastructure/db/prisma", () => ({
@@ -18,6 +20,7 @@ vi.mock("@/core/infrastructure/db/prisma", () => ({
     },
     whatsAppConnection: { findFirst: mocks.findConnection },
     contact: { upsert: mocks.contactUpsert },
+    message: { findFirst: mocks.findMessage, update: mocks.updateMessage },
   }),
 }));
 
@@ -263,12 +266,45 @@ describe("POST /webhooks/meta", () => {
     );
   });
 
-  it("keeps status events pending until the message model exists", async () => {
+  it("ignores a status event whose message is unknown", async () => {
+    mocks.findMessage.mockResolvedValue(null);
+
     const response = await POST(signedRequest(statusBody));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ processed: 0 });
-    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.updateMessage).not.toHaveBeenCalled();
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "IGNORED",
+          lastError: "message_not_found",
+        }),
+      }),
+    );
+  });
+
+  it("never regresses a delivered message back to sent", async () => {
+    mocks.findMessage.mockResolvedValue({ id: "message-1", status: "DELIVERED" });
+
+    const response = await POST(signedRequest(statusBody));
+
+    expect(response.status).toBe(200);
+    expect(mocks.updateMessage).not.toHaveBeenCalled();
+  });
+
+  it("applies a newer status monotonically", async () => {
+    mocks.findMessage.mockResolvedValue({ id: "message-1", status: "SENT" });
+
+    const response = await POST(signedRequest(statusBody));
+
+    expect(response.status).toBe(200);
+    expect(mocks.updateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "message-1" },
+        data: expect.objectContaining({ status: "DELIVERED" }),
+      }),
+    );
   });
 
   it("rejects a request with an invalid signature without persisting", async () => {

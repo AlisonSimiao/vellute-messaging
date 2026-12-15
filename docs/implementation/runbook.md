@@ -144,4 +144,21 @@ node --env-file=.env scripts/send-test-message.mjs \
 - Sem validação local de template aprovado (a Meta decide no envio).
 - Sem agendamento interno: quem agenda é o consumidor.
 - Sem entrega de eventos assinados ao consumidor: use `GET /messages/{id}`.
-- Uma conexão por tenant; compartilhar o mesmo número entre tenants ainda não é suportado.
+- Uma conexão por organização, compartilhada por todos os tenants (ADR-0018).
+- Número atual é um 555 emitido pela Meta (EUA), não portável; trocar por número
+  brasileiro da marca antes de paciente real.
+
+## 10. Templates aprovados (pt_BR, UTILITY)
+
+Assinatura na WABA `1192580437055008` (parâmetros posicionais, todos `type: "body"`):
+
+| Template | Parâmetros |
+| --- | --- |
+| `agendamento_criado` | `{{1}}` paciente, `{{2}}` clínica, `{{3}}` procedimento, `{{4}}` profissional, `{{5}}` data e horário |
+| `confirmacao_presenca` | `{{1}}` paciente, `{{2}}` clínica, `{{3}}` procedimento, `{{4}}` profissional, `{{5}}` data e horário, `{{6}}` link |
+| `agendamento_cancelado` | `{{1}}` paciente, `{{2}}` clínica, `{{3}}` procedimento, `{{4}}` data, `{{5}}` hora |
+| `lembrete_agendamento` | `{{1}}` paciente, `{{2}}` clínica, `{{3}}` profissional, `{{4}}` data, `{{5}}` hora |
+
+Antes de mudar qualquer parâmetro, conferir o texto atual no WhatsApp Manager — o layout
+de `agendamento_cancelado` e `lembrete_agendamento` é diferente (hora separada, e o lembrete
+não tem procedimento).

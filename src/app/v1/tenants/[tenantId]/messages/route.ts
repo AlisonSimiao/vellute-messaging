@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { z } from "zod";
 import { executeIdempotently } from "@/core/application/idempotency/execute-idempotently";
 import {
@@ -125,14 +126,19 @@ export async function POST(
 
   if (result.status === 202 && result.headers.get("Idempotency-Replayed") !== "true") {
     const body = await result.clone().json().catch(() => null) as { messageId?: string } | null;
-    if (body?.messageId) {
-      // MVP: dispatch inline após commit da idempotência (sem Vercel Queues ainda).
-      await dispatchQueuedMessage(body.messageId).catch((error) => {
-        logger.error(
-          { errorName: error instanceof Error ? error.name : "UnknownError", messageId: body.messageId },
-          "message dispatch failed",
-        );
-      });
+    const messageId = body?.messageId;
+    if (messageId) {
+      // Dispatch depois da resposta: o 202 não espera a Meta (timeout de até 15 s).
+      // `after` é best-effort; se não rodar, a mensagem fica QUEUED (ou DISPATCHING
+      // vencida) e o sweep do cron despacha.
+      after(() =>
+        dispatchQueuedMessage(messageId).catch((error) => {
+          logger.error(
+            { errorName: error instanceof Error ? error.name : "UnknownError", messageId },
+            "message dispatch failed",
+          );
+        }),
+      );
     }
   }
 

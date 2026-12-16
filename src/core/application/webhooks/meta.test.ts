@@ -53,6 +53,12 @@ describe("meta webhook normalization", () => {
     expect(classifyInboundBody("nao quero parar agora")).toBe("OTHER");
   });
 
+  it("não trata CANCELAR como opt-out (paciente pode querer cancelar a consulta)", () => {
+    expect(classifyInboundBody("Cancelar")).toBe("OTHER");
+    expect(classifyInboundBody("CANCELAR!")).toBe("OTHER");
+    expect(classifyInboundBody("Sair")).toBe("OPT_OUT");
+  });
+
   it("stores only classification and identifiers for inbound messages", () => {
     const envelope = metaWebhookEnvelopeSchema.parse(messageEnvelope);
     const events = normalizeMetaPayload(envelope);
@@ -150,6 +156,75 @@ describe("meta webhook normalization", () => {
     });
     expect(events[0].kind).toBe("status");
     expect(serialized).not.toContain("5511999999999");
+  });
+
+  it("guarda o pricing da Meta no evento de status", () => {
+    const envelope = metaWebhookEnvelopeSchema.parse({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          id: "waba-1",
+          changes: [
+            {
+              field: "messages",
+              value: {
+                metadata: { phone_number_id: "phone-1" },
+                statuses: [
+                  {
+                    id: "wamid.1",
+                    status: "delivered",
+                    timestamp: "1796600002",
+                    recipient_id: "5511999999999",
+                    pricing: {
+                      billable: true,
+                      pricing_model: "PMP",
+                      category: "utility",
+                      type: "regular",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const events = normalizeMetaPayload(envelope);
+
+    expect(events[0].payload).toMatchObject({
+      status: {
+        id: "wamid.1",
+        status: "delivered",
+        pricing: { billable: true, category: "utility", model: "PMP", type: "regular" },
+      },
+    });
+    expect(JSON.stringify(events[0].payload)).not.toContain("5511999999999");
+  });
+
+  it("não inclui pricing quando a Meta não envia o objeto", () => {
+    const envelope = metaWebhookEnvelopeSchema.parse({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          id: "waba-1",
+          changes: [
+            {
+              field: "messages",
+              value: {
+                metadata: { phone_number_id: "phone-1" },
+                statuses: [{ id: "wamid.1", status: "sent", timestamp: "1796600001" }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const events = normalizeMetaPayload(envelope);
+    const status = (events[0].payload as { status: Record<string, unknown> }).status;
+
+    expect(status).not.toHaveProperty("pricing");
   });
 
   it("marks unknown fields as ignored and keeps the payload sanitized", () => {

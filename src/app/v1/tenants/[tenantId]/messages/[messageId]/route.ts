@@ -75,6 +75,18 @@ export async function GET(
       deliveredAt: message.deliveredAt?.toISOString() ?? null,
       readAt: message.readAt?.toISOString() ?? null,
       failedAt: message.failedAt?.toISOString() ?? null,
+      pricing:
+        message.pricingBillable === null &&
+        message.pricingCategory === null &&
+        message.pricingModel === null &&
+        message.pricingType === null
+          ? null
+          : {
+              billable: message.pricingBillable,
+              category: message.pricingCategory,
+              model: message.pricingModel,
+              type: message.pricingType,
+            },
       attempts: message.attempts.map((a) => ({
         attemptNumber: a.attemptNumber,
         outcome: a.outcome,

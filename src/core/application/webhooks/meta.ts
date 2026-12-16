@@ -53,7 +53,9 @@ export type NormalizedMetaEvent = {
   occurredAt?: Date;
 };
 
-const OPT_OUT_KEYWORDS = new Set(["STOP", "SAIR", "PARAR", "CANCELAR"]);
+// "CANCELAR" ficou de fora de propósito: em avisos de agendamento o paciente usa a
+// palavra para cancelar a consulta, e o opt-out bloquearia o número em todas as clínicas.
+const OPT_OUT_KEYWORDS = new Set(["STOP", "SAIR", "PARAR"]);
 const OPT_IN_KEYWORDS = new Set(["START", "VOLTAR"]);
 
 const KNOWN_FIELDS = new Set([
@@ -225,6 +227,31 @@ function statusError(status: Record<string, unknown>): Record<string, unknown> {
   return { errorCode: code, errorTitle: text("title"), errorMessage: text("message") };
 }
 
+const MAX_PRICING_TEXT = 64;
+
+/**
+ * Objeto `pricing` do status da Meta (`billable`, `category`, `pricing_model`, `type`).
+ * Não contém dado pessoal; é guardado para conciliar a cobrança da Meta por mensagem.
+ */
+function statusPricing(status: Record<string, unknown>): Record<string, unknown> {
+  const pricing = status.pricing;
+  if (!isRecord(pricing)) return {};
+
+  const text = (key: string) => {
+    const value = asString(pricing[key]);
+    return value ? value.slice(0, MAX_PRICING_TEXT) : null;
+  };
+
+  return {
+    pricing: {
+      billable: typeof pricing.billable === "boolean" ? pricing.billable : null,
+      category: text("category"),
+      model: text("pricing_model"),
+      type: text("type"),
+    },
+  };
+}
+
 export function normalizeMetaPayload(
   envelope: MetaWebhookEnvelope,
 ): NormalizedMetaEvent[] {
@@ -307,6 +334,7 @@ export function normalizeMetaPayload(
                 status,
                 timestamp: timestamp || null,
                 ...statusError(item),
+                ...statusPricing(item),
               },
             },
           });

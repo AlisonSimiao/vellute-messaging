@@ -22,7 +22,7 @@ No handler do webhook, a mensagem inbound é classificada em memória:
 
 | Classificação | Critério | Efeito |
 | --- | --- | --- |
-| `OPT_OUT` | texto normalizado corresponde a STOP/SAIR/PARAR/CANCELAR | contato `OPTED_OUT`, `optOutAt` |
+| `OPT_OUT` | texto normalizado corresponde a STOP/SAIR/PARAR (CANCELAR fica de fora: em avisos de agendamento significa cancelar a consulta) | contato `OPTED_OUT`, `optOutAt` |
 | `OPT_IN` | texto normalizado corresponde a START/VOLTAR | contato `OPTED_IN`, `optInAt` |
 | `OTHER` | qualquer outro conteúdo | apenas `lastInboundAt` |
 

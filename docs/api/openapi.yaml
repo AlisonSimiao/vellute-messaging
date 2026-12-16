@@ -623,8 +623,10 @@ paths:
       operationId: sendMessage
       summary: Aceita uma mensagem para envio assíncrono
       description: |
-        Valida tenant, conexão, template, consentimento e telefone; persiste a mensagem
-        como `QUEUED`; publica na fila e responde `202`.
+        Valida tenant, conexão, consentimento e telefone; persiste a mensagem como `QUEUED`
+        e responde `202` **antes** de chamar a Meta. O despacho roda depois da resposta
+        (`after()` do Next.js); se não rodar, o sweep interno despacha a mensagem. O resultado
+        do envio é consultado em `GET .../messages/{messageId}`.
 
         Repetir a chamada com a mesma `Idempotency-Key` e o mesmo corpo retorna a resposta
         original com `Idempotency-Replayed: true`. Corpo diferente com a mesma chave
@@ -856,37 +858,54 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
-  /v1/tenants/{tenantId}/contacts/{phoneE164}:
+  /v1/tenants/{tenantId}/contacts/lookup:
     parameters:
       - $ref: '#/components/parameters/TenantId'
-      - $ref: '#/components/parameters/PhoneE164'
-    get:
+    post:
       tags: [Contacts]
-      operationId: getContact
+      operationId: lookupContact
       summary: Consulta o consentimento de canal de um telefone
+      description: |
+        O telefone vai no corpo, nunca na URL (URLs aparecem em logs de acesso). Sem contato
+        no tenant, responde `200` com `optInStatus: unknown`. `suppressed: true` indica opt-out
+        do canal (STOP no WhatsApp), que bloqueia o número em todos os tenants.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactLookupRequest'
       responses:
         '200':
-          description: Contato encontrado
+          description: Consentimento do telefone no tenant
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Contact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /v1/tenants/{tenantId}/contacts/{phoneE164}/consent:
+  /v1/tenants/{tenantId}/contacts/consent:
     parameters:
       - $ref: '#/components/parameters/TenantId'
-      - $ref: '#/components/parameters/PhoneE164'
     put:
       tags: [Contacts]
       operationId: setContactConsent
       summary: Registra consentimento afirmado pelo consumidor
       description: |
-        Usado quando o consumidor registra autorização no próprio cadastro. Não sobrescreve
-        opt-out originado de STOP no WhatsApp sem `force`.
+        Usado quando o consumidor registra a autorização (ou a recusa) no próprio cadastro.
+        Telefone no corpo, nunca na URL. Não exige `Idempotency-Key` (operação idempotente).
+
+        - `opted_out` vale só para este tenant e bloqueia os envios dele (`422 recipient_opted_out`).
+        - `opted_in` **não** desfaz o opt-out do canal: só o próprio destinatário, respondendo
+          START/VOLTAR no WhatsApp, remove a supressão. Com supressão ativa, responde
+          `409 recipient_opted_out` e não altera o contato.
+        - O envio **não exige** opt-in: contato `unknown` recebe mensagens. O registro serve
+          para auditoria e para o opt-out por tenant.
       requestBody:
         required: true
         content:
@@ -900,12 +919,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Contact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
 
   /v1/webhook-endpoints:
     get:
@@ -1451,14 +1472,6 @@ components:
         type: string
         minLength: 8
         maxLength: 100
-    PhoneE164:
-      name: phoneE164
-      in: path
-      required: true
-      description: Telefone em E.164, com `+` URL-encoded (`%2B`).
-      schema:
-        type: string
-        pattern: '^\+[1-9]\d{7,14}$'
     Cursor:
       name: cursor
       in: query
@@ -2043,6 +2056,8 @@ components:
             failedAt:
               type: [string, "null"]
               format: date-time
+            pricing:
+              $ref: '#/components/schemas/MessagePricing'
             attempts:
               type: array
               items:
@@ -2051,6 +2066,26 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/MessageEvent'
+
+    MessagePricing:
+      type: [object, "null"]
+      description: |
+        Cobrança informada pela Meta no webhook de status (objeto `pricing`). `null` até a
+        Meta informar; mensagens que falham antes da entrega normalmente não recebem.
+        Campos ausentes num evento não apagam valores já gravados.
+      properties:
+        billable:
+          type: [boolean, "null"]
+          description: A Meta cobra esta mensagem.
+        category:
+          type: [string, "null"]
+          description: Categoria cobrada (ex. `utility`, `marketing`, `authentication`, `service`).
+        model:
+          type: [string, "null"]
+          description: Modelo de preço (`pricing_model`, ex. `PMP`).
+        type:
+          type: [string, "null"]
+          description: Tipo de cobrança (ex. `regular`, `free_customer_service`, `free_entry_point`).
 
     MessageStatus:
       type: string
@@ -2133,16 +2168,16 @@ components:
 
     Contact:
       type: object
-      required: [phoneE164, optInStatus]
+      required: [phoneE164, optInStatus, suppressed]
       properties:
         phoneE164:
           type: string
         optInStatus:
           type: string
-          enum: [OPTED_IN, OPTED_OUT, UNKNOWN]
+          enum: [opted_in, opted_out, unknown]
         optInSource:
           type: [string, "null"]
-          enum: [CONSUMER_ASSERTED, WHATSAPP_REPLY, MANUAL, null]
+          enum: [consumer_asserted, whatsapp_reply, manual, null]
         optInAt:
           type: [string, "null"]
           format: date-time
@@ -2152,11 +2187,27 @@ components:
         lastInboundAt:
           type: [string, "null"]
           format: date-time
+        suppressed:
+          type: boolean
+          description: Opt-out do canal (STOP no WhatsApp); bloqueia o número em todos os tenants.
+
+    ContactLookupRequest:
+      type: object
+      required: [phoneE164]
+      additionalProperties: false
+      properties:
+        phoneE164:
+          type: string
+          pattern: '^\+[1-9]\d{7,14}$'
 
     SetConsentRequest:
       type: object
-      required: [status]
+      required: [phoneE164, status]
+      additionalProperties: false
       properties:
+        phoneE164:
+          type: string
+          pattern: '^\+[1-9]\d{7,14}$'
         status:
           type: string
           enum: [opted_in, opted_out]
@@ -2164,13 +2215,6 @@ components:
           type: string
           enum: [consumer_asserted, manual]
           default: consumer_asserted
-        force:
-          type: boolean
-          default: false
-          description: Permite reverter um opt-out de canal. Requer justificativa.
-        reason:
-          type: string
-          maxLength: 500
 
     WebhookEndpoint:
       type: object

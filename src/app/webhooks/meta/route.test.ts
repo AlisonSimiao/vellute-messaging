@@ -59,7 +59,7 @@ const messageBody = JSON.stringify({
                 id: "wamid.1",
                 timestamp: "1796600000",
                 type: "text",
-                text: { body: "CANCELAR" },
+                text: { body: "SAIR" },
               },
             ],
           },
@@ -215,7 +215,7 @@ describe("POST /webhooks/meta", () => {
     });
     expect(serialized).not.toContain("5511999999999");
     expect(serialized).not.toContain("Ana");
-    expect(serialized).not.toContain("CANCELAR");
+    expect(serialized).not.toContain("SAIR");
 
     expect(mocks.findConnection).toHaveBeenCalledWith({
       where: { phoneNumberId: "phone-1" },

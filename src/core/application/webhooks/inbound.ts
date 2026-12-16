@@ -32,6 +32,24 @@ function mapMetaStatus(status: string): "SENT" | "DELIVERED" | "READ" | "FAILED"
   }
 }
 
+type StatusPricingPayload = {
+  billable?: unknown;
+  category?: unknown;
+  model?: unknown;
+  type?: unknown;
+};
+
+/** Campos de cobrança presentes no evento; ausentes não sobrescrevem o que já foi gravado. */
+function pricingData(pricing: StatusPricingPayload | undefined): Record<string, unknown> {
+  if (!pricing) return {};
+  const data: Record<string, unknown> = {};
+  if (typeof pricing.billable === "boolean") data.pricingBillable = pricing.billable;
+  if (typeof pricing.category === "string") data.pricingCategory = pricing.category;
+  if (typeof pricing.model === "string") data.pricingModel = pricing.model;
+  if (typeof pricing.type === "string") data.pricingType = pricing.type;
+  return data;
+}
+
 async function applyStatusEvent(
   prisma: PrismaClient,
   event: NormalizedMetaEvent,
@@ -44,6 +62,7 @@ async function applyStatusEvent(
       errorTitle?: unknown;
       errorMessage?: unknown;
       timestamp?: unknown;
+      pricing?: StatusPricingPayload;
     };
   };
   const statusPayload = payload.status;
@@ -63,18 +82,25 @@ async function applyStatusEvent(
     return { status: "IGNORED", error: "message_not_found" };
   }
 
+  const pricing = pricingData(statusPayload?.pricing);
+  const hasPricing = Object.keys(pricing).length > 0;
+
   const currentRank = STATUS_RANK[message.status] ?? -1;
   const nextRank = STATUS_RANK[mapped] ?? -1;
   // Monotonic: never regress delivered/read back to sent etc. FAILED is terminal-ish.
-  if (mapped !== "FAILED" && currentRank >= nextRank) {
-    return { status: "PROCESSED" };
-  }
-  if (message.status === "FAILED" && mapped !== "FAILED") {
+  // A cobrança é aplicada mesmo quando o status não avança (eventos fora de ordem).
+  const keepStatus =
+    (mapped !== "FAILED" && currentRank >= nextRank) ||
+    (message.status === "FAILED" && mapped !== "FAILED");
+  if (keepStatus) {
+    if (hasPricing) {
+      await prisma.message.update({ where: { id: message.id }, data: pricing as never });
+    }
     return { status: "PROCESSED" };
   }
 
   const occurredAt = event.occurredAt ?? new Date();
-  const data: Record<string, unknown> = { status: mapped };
+  const data: Record<string, unknown> = { status: mapped, ...pricing };
   if (mapped === "SENT") data.sentAt = occurredAt;
   if (mapped === "DELIVERED") data.deliveredAt = occurredAt;
   if (mapped === "READ") data.readAt = occurredAt;

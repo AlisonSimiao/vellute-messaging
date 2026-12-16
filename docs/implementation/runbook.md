@@ -33,7 +33,9 @@ feita em duas migrações para o código antigo continuar funcionando durante o 
 
 ## 2. Sweep e retentativa
 
-O envio é despachado inline no `POST /messages`. Falha **transitória** (429/5xx) volta a
+O `POST /messages` responde `202` antes de chamar a Meta e despacha logo depois da resposta
+(`after()` do Next.js, best-effort). Se o despacho não rodar, a mensagem fica `QUEUED` (ou
+`DISPATCHING` vencida) e o sweep a despacha. Falha **transitória** (429/5xx) volta a
 mensagem para `QUEUED` com `nextAttemptAt`; o sweep despacha as vencidas e recupera mensagens
 presas em `DISPATCHING`.
 
@@ -140,9 +142,16 @@ node --env-file=.env scripts/send-test-message.mjs \
 
 ## 9. Limitações conhecidas do piloto
 
-- Sem fila: o dispatch é inline; pico de volume depende do retry/sweep.
+- Sem fila: o dispatch roda depois da resposta (`after()`); pico de volume depende do retry/sweep.
 - Sem validação local de template aprovado (a Meta decide no envio).
 - Sem agendamento interno: quem agenda é o consumidor.
+- Opt-in não é exigido no envio: contato `unknown` recebe mensagens. O consumidor pode
+  registrar opt-in/opt-out por tenant em `PUT /v1/tenants/{id}/contacts/consent`; só o
+  destinatário desfaz um STOP do WhatsApp.
+- Palavras de opt-out: `STOP`, `SAIR`, `PARAR`; opt-in: `START`, `VOLTAR`. `CANCELAR` não é
+  opt-out (em avisos de agendamento significa cancelar a consulta). Supressões gravadas antes
+  dessa mudança por "CANCELAR" continuam ativas: a origem é `WHATSAPP_REPLY` e o texto não é
+  guardado, então não há como distingui-las de um STOP.
 - Sem entrega de eventos assinados ao consumidor: use `GET /messages/{id}`.
 - Uma conexão por organização, compartilhada por todos os tenants (ADR-0018).
 - Número atual é um 555 emitido pela Meta (EUA), não portável; trocar por número

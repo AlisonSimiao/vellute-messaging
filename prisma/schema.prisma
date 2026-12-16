@@ -247,6 +247,11 @@ model Message {
   providerErrorCode  String?
   providerErrorTitle String?
   providerErrorMessage String?
+  // Cobrança informada pela Meta no webhook de status (objeto `pricing`).
+  pricingBillable    Boolean?
+  pricingCategory    String?
+  pricingModel       String?
+  pricingType        String?
   queuedAt           DateTime      @default(now())
   nextAttemptAt      DateTime?
   sentAt             DateTime?
